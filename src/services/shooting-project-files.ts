@@ -3,7 +3,7 @@ import { createReadStream } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { getDataPath } from "@/utils/data-path";
-import { RAW_EXTENSIONS } from "./raw-preview";
+import { RAW_EXTENSIONS } from "@/utils/raw-formats";
 
 const ID_PATTERN =
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;

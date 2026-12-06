@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { eq } from "drizzle-orm";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { closeDatabase, getDatabase } from "@/db";
@@ -10,7 +11,14 @@ import {
   startHttpServerEarly,
   stopHttpServer,
 } from "@/services/http-server";
-import { initThumbnailer, stopThumbnailer } from "@/services/thumbnailer";
+import {
+  generateThumbnail,
+  getDuelPreviewPath,
+  getThumbnailPath,
+  initThumbnailer,
+  isManagedThumbnailPath,
+  stopThumbnailer,
+} from "@/services/thumbnailer";
 import { TestRuntime } from "@/tests/helpers/test-runtime";
 
 const state = vi.hoisted(() => ({ root: "" }));
@@ -111,13 +119,14 @@ describe("HTTP media server security", () => {
     const external = new TestRuntime("http-explicit-file");
     const directory = path.join(external.root, "outside-library");
     await fs.promises.mkdir(directory);
-    const allowed = path.join(directory, "selected.png");
-    const sibling = path.join(directory, "unselected.png");
-    await fs.promises.writeFile(allowed, imageBytes);
-    await fs.promises.writeFile(sibling, imageBytes);
+    const allowed = path.join(directory, "selected.webp");
+    const sibling = path.join(directory, "unselected.webp");
+    const webp = await sharp(imageBytes).webp().toBuffer();
+    await fs.promises.writeFile(allowed, webp);
+    await fs.promises.writeFile(sibling, webp);
     getDatabase()
       .insert(photos)
-      .values({ path: allowed, filename: "selected.png" })
+      .values({ path: allowed, filename: "selected.webp" })
       .run();
     const token = getHttpServerAuthToken();
     try {
@@ -152,6 +161,78 @@ describe("HTTP media server security", () => {
     } finally {
       external.cleanup();
     }
+  });
+
+  it("reads a synthetic WebP original and leaves its bytes intact after a bad read", async () => {
+    const source = path.join(runtime.root, "synthetic-original.webp");
+    const bytes = await sharp(imageBytes).webp().toBuffer();
+    const token = getHttpServerAuthToken();
+    const url = `/image?path=${encodeURIComponent(source)}&token=${token}`;
+    await fs.promises.writeFile(source, bytes);
+    expect(isManagedThumbnailPath(source)).toBe(false);
+    const response = await request(port, url);
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual(bytes);
+    const unreadableBytes = Buffer.from("unreadable synthetic image");
+    await fs.promises.writeFile(source, unreadableBytes);
+    const unreadable = await request(port, url);
+    if (unreadable.status === 200) {
+      await expect(sharp(unreadable.body).metadata()).rejects.toThrow();
+    }
+    for (const route of ["thumbnail", "duel-preview"]) {
+      const response = await request(
+        port,
+        `/${route}?path=${encodeURIComponent(source)}&token=${token}`
+      );
+      expect(response.status).toBe(404);
+      expect(await fs.promises.readFile(source)).toEqual(unreadableBytes);
+    }
+  });
+
+  it("repairs the application's known thumbnail and PK preview", async () => {
+    getDatabase()
+      .insert(photos)
+      .values({
+        path: image,
+        filename: path.basename(image),
+      })
+      .run();
+    const token = getHttpServerAuthToken();
+    for (const [route, cache] of [
+      ["thumbnail", getThumbnailPath(image, "md")],
+      ["duel-preview", getDuelPreviewPath(image)],
+    ]) {
+      await fs.promises.writeFile(cache, "corrupt cache fixture");
+      expect(isManagedThumbnailPath(cache)).toBe(true);
+      const response = await request(
+        port,
+        `/${route}?path=${encodeURIComponent(cache)}&token=${token}`
+      );
+      expect(response.status).toBe(200);
+      expect((await sharp(response.body).metadata()).width).toBe(4);
+      expect(await fs.promises.readFile(image)).toEqual(imageBytes);
+    }
+  });
+
+  it("repairs the current thumbnail even if the original cached result is still in memory", async () => {
+    const thumb = await generateThumbnail(image, "md");
+    getDatabase()
+      .update(photos)
+      .set({ thumbnailPath: thumb.thumbnailPath })
+      .where(eq(photos.path, image))
+      .run();
+    await fs.promises.writeFile(
+      thumb.thumbnailPath,
+      "corrupt warm cache fixture"
+    );
+    const token = getHttpServerAuthToken();
+    const response = await request(
+      port,
+      `/thumbnail?path=${encodeURIComponent(thumb.thumbnailPath)}&token=${token}`
+    );
+    expect(response.status).toBe(200);
+    expect((await sharp(response.body).metadata()).width).toBe(4);
+    expect(await fs.promises.readFile(image)).toEqual(imageBytes);
   });
 
   it("rejects a multibyte token without interrupting subsequent authorized image requests", async () => {

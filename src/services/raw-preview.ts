@@ -3,27 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { exiftool } from "exiftool-vendored";
 
-export const RAW_EXTENSIONS = new Set([
-  ".cr2",
-  ".cr3",
-  ".nef",
-  ".nrw",
-  ".arw",
-  ".srf",
-  ".sr2",
-  ".dng",
-  ".orf",
-  ".rw2",
-  ".raf",
-  ".pef",
-  ".rwl",
-  ".3fr",
-  ".raw",
-]);
+import { isRawImagePath } from "@/utils/raw-formats";
+
 const IMAGE_SIZE_RE = /^(\d+)x(\d+)$/;
 
 export function isRawFile(filePath: string): boolean {
-  return RAW_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+  return isRawImagePath(filePath);
 }
 
 export interface RawDimensions {

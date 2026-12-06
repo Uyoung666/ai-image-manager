@@ -22,6 +22,8 @@ import {
   generateDuelPreview,
   generateGalleryThumbnail,
   generateThumbnail,
+  isManagedThumbnailPath,
+  removeCorruptThumbnail,
 } from "@/services/thumbnailer";
 import { getDataPath } from "@/utils/data-path";
 import { getFolderPaths } from "@/utils/folder-paths";
@@ -378,10 +380,35 @@ function serveStaticFile(
 
 // ── 按需重新生成辅助函数 ────────────────────────────────────────────────
 
+function canRepairCacheFile(filePath: string): boolean {
+  if (!isManagedThumbnailPath(filePath)) {
+    return false;
+  }
+  const match =
+    process.platform === "win32"
+      ? eq(sql`lower(${photos.path})`, filePath.toLowerCase())
+      : eq(photos.path, filePath);
+  try {
+    return !getDatabase()
+      .select({ id: photos.id })
+      .from(photos)
+      .where(match)
+      .get();
+  } catch {
+    return false;
+  }
+}
+
 async function regenerateAndServeThumbnail(
   safePath: string,
-  res: http.ServerResponse
+  res: http.ServerResponse,
+  dropCorrupt: boolean
 ): Promise<void> {
+  if (!canRepairCacheFile(safePath)) {
+    res.writeHead(404);
+    res.end("Not Found");
+    return;
+  }
   recordGalleryMediaStat("thumbnailRegenerate");
   try {
     const lookup = findPhotoPathByThumbnail(safePath);
@@ -400,6 +427,9 @@ async function regenerateAndServeThumbnail(
       `[HttpServer] /thumbnail regenerating: ${path.basename(safePath)} → ${lookup.photoPath} (${lookup.size})`
     );
 
+    if (dropCorrupt) {
+      await removeCorruptThumbnail(safePath).catch(() => undefined);
+    }
     const result = await generateThumbnail(lookup.photoPath, lookup.size);
     res.setHeader("cache-control", "private, no-cache");
     serveStaticFile(result.thumbnailPath, res, "image/webp", false);
@@ -416,8 +446,14 @@ async function regenerateAndServeThumbnail(
 
 async function regenerateAndServeDuelPreview(
   safePath: string,
-  res: http.ServerResponse
+  res: http.ServerResponse,
+  dropCorrupt: boolean
 ): Promise<void> {
+  if (!canRepairCacheFile(safePath)) {
+    res.writeHead(404);
+    res.end("Not Found");
+    return;
+  }
   try {
     const photoPath = findPhotoPathByDuelPreview(safePath);
     if (!photoPath) {
@@ -435,6 +471,9 @@ async function regenerateAndServeDuelPreview(
       `[HttpServer] /duel-preview regenerating: ${path.basename(safePath)} → ${photoPath}`
     );
 
+    if (dropCorrupt) {
+      await removeCorruptThumbnail(safePath).catch(() => undefined);
+    }
     const result = await generateDuelPreview(photoPath);
     if (!result) {
       if (!res.headersSent) {
@@ -487,12 +526,8 @@ async function handleThumbnail(
     try {
       await validateThumbnail(safePath, stats);
     } catch {
-      // Corrupt file → delete and fall through to regeneration
-      log.warn(`[HttpServer] /thumbnail corrupt file, deleting: ${safePath}`);
-      await fs.promises.unlink(safePath).catch(() => {
-        /* best-effort deletion */
-      });
-      stats = null as unknown as fs.Stats; // trigger Phase B
+      await regenerateAndServeThumbnail(safePath, res, true);
+      return;
     }
   }
 
@@ -505,7 +540,7 @@ async function handleThumbnail(
   }
 
   // Phase B: On-demand regeneration
-  await regenerateAndServeThumbnail(safePath, res);
+  await regenerateAndServeThumbnail(safePath, res, false);
 }
 
 /** /duel-preview 路由 — 预生成的 2560px JPEG 对比预览（PK 选片专用）。
@@ -541,13 +576,8 @@ async function handleDuelPreview(
     try {
       await sharp(safePath).metadata();
     } catch {
-      log.warn(
-        `[HttpServer] /duel-preview corrupt file, deleting: ${safePath}`
-      );
-      await fs.promises.unlink(safePath).catch(() => {
-        /* best-effort deletion */
-      });
-      stats = null as unknown as fs.Stats;
+      await regenerateAndServeDuelPreview(safePath, res, true);
+      return;
     }
   }
 
@@ -557,7 +587,7 @@ async function handleDuelPreview(
   }
 
   // Phase B: On-demand regeneration
-  await regenerateAndServeDuelPreview(safePath, res);
+  await regenerateAndServeDuelPreview(safePath, res, false);
 }
 
 // ── 路由：GET /preview ────────────────────────────────────────────────

@@ -67,6 +67,13 @@ vi.mock("@/utils/local-media-url", () => ({
     filePath
       ? `local-media://${filePath}${revision === undefined ? "" : `?rv=${encodeURIComponent(revision)}`}`
       : "",
+  toOriginalMediaUrl: (
+    filePath: string | null | undefined,
+    revision?: string
+  ) =>
+    filePath
+      ? `local-media://${filePath}${revision === undefined ? "" : `?rv=${encodeURIComponent(revision)}`}`
+      : "",
 }));
 
 const THUMBNAIL_NAME = /^\d+: image-/;

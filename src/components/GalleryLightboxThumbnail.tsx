@@ -2,6 +2,7 @@ import { useGalleryThumbnail } from "@/hooks/useGalleryThumbnail";
 import {
   toGalleryThumbnailUrl,
   toLocalMediaUrl,
+  toOriginalMediaUrl,
 } from "@/utils/local-media-url";
 
 export function GalleryLightboxThumbnail({
@@ -26,9 +27,10 @@ export function GalleryLightboxThumbnail({
     enabled: managed,
     priority: 1,
   });
-  const src = managed
-    ? image.url
-    : toLocalMediaUrl(photo.thumbnailPath ?? photo.path);
+  const fallback = photo.thumbnailPath
+    ? toLocalMediaUrl(photo.thumbnailPath)
+    : toOriginalMediaUrl(photo.path);
+  const src = managed ? image.url : fallback;
   return (
     <div className="h-full w-full bg-white/5" ref={image.ref}>
       {src && (

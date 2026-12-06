@@ -93,15 +93,31 @@ export function toLocalMediaUrl(
   filePath: string | null | undefined,
   revision?: string
 ): string {
+  const route = filePath?.toLowerCase().endsWith(".webp")
+    ? "thumbnail"
+    : "image";
+  return toMediaPathUrl(route, filePath, revision);
+}
+
+/** Read a source file without using the thumbnail repair route. */
+export function toOriginalMediaUrl(
+  filePath: string | null | undefined,
+  revision?: string
+): string {
+  return toMediaPathUrl("image", filePath, revision);
+}
+
+function toMediaPathUrl(
+  route: "image" | "thumbnail",
+  filePath: string | null | undefined,
+  revision?: string
+): string {
   if (!filePath) {
     return "";
   }
 
   const port = getHttpPortSync();
   if (port !== null) {
-    // webp 缩略图走 /thumbnail 路由，非 webp 原始文件走 /image 路由
-    const lower = filePath.toLowerCase();
-    const route = lower.endsWith(".webp") ? "thumbnail" : "image";
     return buildHttpMediaUrl(port, route, filePath, revision);
   }
 

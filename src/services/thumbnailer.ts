@@ -336,6 +336,28 @@ function reconcileThumbnailCachePaths(): void {
   }
 }
 
+export function isManagedThumbnailPath(filePath: string): boolean {
+  // The resolved cache directory must be the application's own directory.
+  const dataPath = getDataPath();
+  const dataRoot = resolveSafePath(dataPath, [dataPath]);
+  const cacheRoot = dataRoot && path.join(dataRoot, "thumbnails");
+  const resolved = cacheRoot && resolveSafePath(filePath, [cacheRoot]);
+  return Boolean(
+    resolved &&
+      cacheRoot &&
+      MANAGED_THUMBNAIL_EXTENSION.test(path.basename(resolved)) &&
+      path.relative(cacheRoot, path.dirname(resolved)) === "" &&
+      path.relative(filePath, resolved) === ""
+  );
+}
+
+export async function removeCorruptThumbnail(filePath: string): Promise<void> {
+  if (isManagedThumbnailPath(filePath)) {
+    await removeCachedThumbnail(filePath);
+    clearThumbnailValidation();
+  }
+}
+
 function isStoredThumbnailName(filePath: string): boolean {
   if (
     !(thumbnailDir && MANAGED_THUMBNAIL_EXTENSION.test(path.basename(filePath)))

@@ -1,4 +1,4 @@
-import { toLocalMediaUrl } from "./local-media-url";
+import { toLocalMediaUrl, toOriginalMediaUrl } from "./local-media-url";
 import { toShootingProjectPreviewUrl } from "./shooting-project-media-url";
 
 /** Shared media identity. Project IDs must never be sent to gallery APIs. */
@@ -31,6 +31,8 @@ export function getCullProjectPreview(
 export function getCullThumbnail(photo: CullMediaPhoto): string {
   return (
     getCullProjectPreview(photo) ??
-    toLocalMediaUrl(photo.thumbnailPath ?? photo.path)
+    (photo.thumbnailPath
+      ? toLocalMediaUrl(photo.thumbnailPath)
+      : toOriginalMediaUrl(photo.path))
   );
 }

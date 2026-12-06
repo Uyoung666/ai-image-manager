@@ -6,6 +6,7 @@ import {
   toGalleryThumbnailUrl,
   toHttpMediaUrl,
   toLocalMediaUrl,
+  toOriginalMediaUrl,
   toPreviewUrl,
 } from "@/utils/local-media-url";
 
@@ -84,6 +85,14 @@ describe("local media URL cache version", () => {
     );
     expect(toLocalMediaUrl("C:\\photos\\one.jpg")).toContain("/image?path=");
     expect(toLocalMediaUrl("C:\\photos\\one.jpg")).toContain("&v=2");
+  });
+
+  it("uses the read-only image route for a WebP original", () => {
+    const file = "D:/photos/source.webp";
+    const url = new URL(toOriginalMediaUrl(file, "source-revision"));
+    expect(url.pathname).toBe("/image");
+    expect(url.searchParams.get("path")).toBe(file);
+    expect(url.searchParams.get("rv")).toBe("source-revision");
   });
 
   it("versions RAW and duel preview URLs", () => {

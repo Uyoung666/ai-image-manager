@@ -9,6 +9,7 @@ import {
 vi.mock("@/utils/local-media-url", () => ({
   toDuelPreviewUrl: (path: string) => `http://media.test/duel/${path}`,
   toLocalMediaUrl: (path: string) => `http://media.test/image/${path}`,
+  toOriginalMediaUrl: (path: string) => `http://media.test/image/${path}`,
   toPreviewUrl: (path: string) => `http://media.test/preview/${path}`,
 }));
 

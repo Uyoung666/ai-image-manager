@@ -1,7 +1,11 @@
 import { isLibrarySourceUnavailable } from "@/components/LibraryPhotoStatus";
 import type { LibraryPhotoStatus } from "@/types/library-reliability";
 import { BROWSE_PREVIEW_EDGES } from "./gallery-config";
-import { toBrowsePreviewUrl, toLocalMediaUrl } from "./local-media-url";
+import {
+  toBrowsePreviewUrl,
+  toLocalMediaUrl,
+  toOriginalMediaUrl,
+} from "./local-media-url";
 
 export interface BrowsePhoto extends LibraryPhotoStatus {
   height: number;
@@ -49,7 +53,7 @@ export function browseMedia(
   const animated = SHOW_NATIVE.test(photo.path);
   const original = unavailable
     ? ""
-    : toLocalMediaUrl(
+    : toOriginalMediaUrl(
         photo.path,
         photo.thumbnailPath && photo.thumbnailVersion
           ? JSON.stringify([photo.thumbnailPath, photo.thumbnailVersion])

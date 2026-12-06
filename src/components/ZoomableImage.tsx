@@ -17,6 +17,7 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import {
   toDuelPreviewUrl,
   toLocalMediaUrl,
+  toOriginalMediaUrl,
   toPreviewUrl,
 } from "@/utils/local-media-url";
 
@@ -462,7 +463,7 @@ const ZoomableImageComponent = forwardRef<
       setOriginalLoading(false);
     };
     // 原图走 /image 路由
-    img.src = originalUrl ?? toLocalMediaUrl(filePath);
+    img.src = originalUrl ?? toOriginalMediaUrl(filePath);
   }, [
     enableOriginalOnZoom,
     filePath,
@@ -866,11 +867,17 @@ const ZoomableImageComponent = forwardRef<
     if (source === "preview") {
       return toPreviewUrl(filePath);
     }
-    return toLocalMediaUrl(thumbnailPath ?? filePath);
+    return thumbnailPath
+      ? toLocalMediaUrl(thumbnailPath)
+      : toOriginalMediaUrl(filePath);
   })();
 
   // ── 渐进式模式 URL 构造 ────────────────────────────────────────
-  const tier1Src = previewUrl ?? toLocalMediaUrl(thumbnailPath ?? filePath);
+  const tier1Src =
+    previewUrl ??
+    (thumbnailPath
+      ? toLocalMediaUrl(thumbnailPath)
+      : toOriginalMediaUrl(filePath));
   // Tier 2：有对比预览用 duel-preview 路由，否则回退到原图
   let tier2Src = tier1Src;
   if (previewUrl !== undefined) {
@@ -878,10 +885,11 @@ const ZoomableImageComponent = forwardRef<
   } else if (duelPreviewPath) {
     tier2Src = toDuelPreviewUrl(duelPreviewPath);
   } else if (useOriginalAsPreview) {
-    tier2Src = toLocalMediaUrl(filePath);
+    tier2Src = toOriginalMediaUrl(filePath);
   }
   const tier3Src =
-    originalUrl ?? (previewUrl === undefined ? toLocalMediaUrl(filePath) : "");
+    originalUrl ??
+    (previewUrl === undefined ? toOriginalMediaUrl(filePath) : "");
 
   // ── 降级链：ref 驱动，杜绝闭包过期竞态 ─────────────────────────
   const handleImageError = useCallback(() => {
