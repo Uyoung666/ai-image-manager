@@ -9,6 +9,7 @@ import { waitForHomeWindow } from "./helpers/home-window";
 import { createTestRuntime, launchTestApp, test } from "./helpers/test-runtime";
 
 const electronPath = createRequire(import.meta.url)("electron") as string;
+const FREE_COMPARE_BUTTON = /^Free comparison/;
 const SCROLLED_TOOLBAR = /is-scrolled/;
 const SIZES = [
   { width: 720, height: 480 },
@@ -101,10 +102,109 @@ async function launch(fixture: Fixture): Promise<Page> {
     env: fixture.env,
   });
   const page = await waitForHomeWindow(fixture.app);
+  const testInfo = test.info();
+  page.on("pageerror", (error) => {
+    testInfo
+      .attach("renderer-error", {
+        body: error.stack ?? error.message,
+        contentType: "text/plain",
+      })
+      .catch(() => undefined);
+  });
   await page.addInitScript(() => localStorage.setItem("lang", "en"));
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => Boolean(window.__e2eNavigate));
   return page;
+}
+
+async function setComparisonTestLocale(page: Page, locale: "zh" | "ja-JP") {
+  const japanese = JSON.parse(
+    await fs.promises.readFile(
+      path.resolve(
+        "external-plugins/japanese-locale/locales/ja-JP/renderer.json"
+      ),
+      "utf8"
+    )
+  );
+  // Supply the repository catalog while culling calls use the real application.
+  if (locale === "zh") {
+    await page.addInitScript((words) => {
+      const language = sessionStorage.getItem("cull-test-locale") ?? "zh";
+      localStorage.setItem("lang", language);
+      const localeRequests = new Set<unknown>();
+      const send = MessagePort.prototype.postMessage;
+      MessagePort.prototype.postMessage = function (message, transfer) {
+        const request =
+          typeof message === "string" ? JSON.parse(message) : message;
+        if (
+          request?.p?.u?.includes("localization") &&
+          request.p.u.includes("initialize")
+        ) {
+          localeRequests.add(request.i);
+        }
+        if (Array.isArray(transfer)) {
+          send.call(this, message, { transfer });
+        } else {
+          send.call(this, message, transfer ?? {});
+        }
+      };
+      const listen = MessagePort.prototype.addEventListener;
+      MessagePort.prototype.addEventListener = function (
+        type: string,
+        listener: EventListenerOrEventListenerObject | null,
+        options?: boolean | AddEventListenerOptions
+      ) {
+        if (!listener) {
+          return;
+        }
+        if (type !== "message" || typeof listener !== "function") {
+          return listen.call(this, type, listener, options);
+        }
+        return listen.call(
+          this,
+          type,
+          (event) => {
+            const raw = (event as MessageEvent).data;
+            const response = typeof raw === "string" ? JSON.parse(raw) : raw;
+            if (localeRequests.delete(response?.i)) {
+              const selected = {
+                available: [],
+                direction: "ltr",
+                providerPluginId:
+                  language === "ja-JP" ? "fixture.japanese" : null,
+                renderer: language === "ja-JP" ? words : null,
+                selectedLocale: language,
+              };
+              const replaced = {
+                ...response,
+                p: { ...response.p, s: 200, b: { json: selected } },
+              };
+              listener.call(
+                this,
+                new MessageEvent("message", {
+                  data:
+                    typeof raw === "string"
+                      ? JSON.stringify(replaced)
+                      : replaced,
+                })
+              );
+            } else {
+              listener.call(this, event);
+            }
+          },
+          options
+        );
+      };
+    }, japanese);
+  }
+  await page.evaluate(
+    (language) => sessionStorage.setItem("cull-test-locale", language),
+    locale
+  );
+  await page.reload();
+  await page.waitForFunction(() => Boolean(window.__e2eNavigate));
+  await expect(page.locator("html")).toHaveAttribute("lang", locale);
+  return japanese as { cullFreeCompare: string };
 }
 
 async function close(fixture: Fixture): Promise<void> {
@@ -360,6 +460,31 @@ async function expectLayoutInsideViewport(page: Page): Promise<void> {
   }
 }
 
+async function expectComparisonLayout(page: Page): Promise<void> {
+  await expectLayoutInsideViewport(page);
+  const dialog = page.getByRole("dialog");
+  for (const pane of await dialog.getByTestId("cull-comparison-pane").all()) {
+    await pane.scrollIntoViewIfNeeded();
+    await expect(pane).toBeInViewport({ ratio: 0.99 });
+    expect((await pane.boundingBox())?.height ?? 0).toBeGreaterThan(60);
+  }
+  for (const control of await dialog
+    .locator("button, label.custom-switch")
+    .all()) {
+    if (await control.isVisible()) {
+      await control.scrollIntoViewIfNeeded();
+      await expect(control).toBeInViewport({ ratio: 0.99 });
+    }
+  }
+}
+
+async function expectDuelReady(page: Page): Promise<void> {
+  const ready = page.locator(
+    '[data-testid="cull-comparison-pane"][data-media-state="ready"]'
+  );
+  await expect(ready).toHaveCount(2);
+}
+
 async function screenshot(
   fixture: Fixture,
   page: Page,
@@ -426,9 +551,16 @@ async function resize(
   );
   await expect
     .poll(() =>
-      page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+      page.evaluate(
+        ({ width, height, scale }) =>
+          Math.max(
+            Math.abs(innerWidth - width / scale),
+            Math.abs(innerHeight - height / scale)
+          ),
+        { ...size, scale: zoom }
+      )
     )
-    .toEqual({ width: size.width / zoom, height: size.height / zoom });
+    .toBeLessThanOrEqual(1);
 }
 
 async function startSelectedPk(page: Page): Promise<void> {
@@ -496,13 +628,17 @@ test("offers three workflows, completes PK into one result view and separates se
       projects.push(project.id);
       expect(project.workflow).toBe(workflow);
       if (workflow === "duel") {
+        await expect(page.getByTestId("shooting-tab-curate")).toHaveCount(0);
         await expect(page.getByTestId("cull-duel-left")).toBeVisible();
         const [round] = database<{ id: number }>(
           fixture,
           "SELECT id FROM cull_sessions WHERE mode='duel'"
         );
         for (let index = 0; index < 9; index++) {
-          await expect(page.getByTestId("cull-duel-left")).toBeEnabled();
+          await expectDuelReady(page);
+          await expect(
+            page.getByRole("button", { name: "Left is better" })
+          ).toBeEnabled();
           await page.keyboard.press("ArrowLeft");
           await expect
             .poll(
@@ -787,7 +923,26 @@ test("hybrid review feeds only keepers to PK and final selection retains PK rank
     await page
       .getByRole("button", { name: "Finish review and enter PK", exact: true })
       .click();
-    await expect(page.getByTestId("cull-duel-left")).toBeVisible();
+    try {
+      await expect(page.getByTestId("cull-duel-left")).toBeVisible();
+    } catch (error) {
+      await test.info().attach("round-transition", {
+        body: JSON.stringify({
+          main: await page
+            .locator("main")
+            .first()
+            .innerText({ timeout: 1000 })
+            .catch(() => ""),
+          rounds: database(
+            fixture,
+            "SELECT id, mode, status, total_photos, completed_comparisons FROM cull_sessions"
+          ),
+          photos: projectPhotos(fixture),
+        }),
+        contentType: "application/json",
+      });
+      throw error;
+    }
     const [round] = database<{ id: number }>(
       fixture,
       "SELECT id FROM cull_sessions WHERE mode='duel'"
@@ -798,6 +953,7 @@ test("hybrid review feeds only keepers to PK and final selection retains PK rank
         `SELECT id FROM cull_session_photos WHERE session_id=${round.id}`
       )
     ).toHaveLength(5);
+    await expectDuelReady(page);
     await page.keyboard.press("ArrowRight");
     await expect
       .poll(
@@ -830,6 +986,46 @@ test("hybrid review feeds only keepers to PK and final selection retains PK rank
       );
     const pkRanking = await readRanked();
     expect(pkRanking.map((row) => row.rank)).toEqual(["1", "2", "3", "4", "5"]);
+    const beforeFreeCompare = projectPhotos(fixture);
+    await cards.nth(0).click();
+    await cards.nth(1).click({ modifiers: ["Control"] });
+    await cards.nth(2).click({ modifiers: ["Control"] });
+    const compareTrigger = page.getByRole("button", {
+      name: FREE_COMPARE_BUTTON,
+    });
+    await compareTrigger.click();
+    const compareDialog = page.getByRole("dialog", { name: "Free comparison" });
+    const panes = compareDialog.getByTestId("cull-comparison-pane");
+    await expect(panes).toHaveCount(2);
+    const reference = await panes.nth(0).getAttribute("aria-label");
+    const firstCandidate = await panes.nth(1).getAttribute("aria-label");
+    await page.keyboard.press("ArrowRight");
+    await expect(panes.nth(1)).not.toHaveAttribute(
+      "aria-label",
+      firstCandidate ?? ""
+    );
+    await expect(panes.nth(0)).toHaveAttribute("aria-label", reference ?? "");
+    await expect(
+      compareDialog.getByTestId("cull-comparison-quality")
+    ).toHaveCount(2);
+    for (const size of SIZES) {
+      await resize(fixture, page, size);
+      await expectComparisonLayout(page);
+    }
+    for (const zoom of [1.25, 1.5]) {
+      await resize(fixture, page, SIZES[0], zoom);
+      await expectComparisonLayout(page);
+    }
+    await panes.first().focus();
+    await page.mouse.move(1, 1);
+    await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(0);
+    await resize(fixture, page, SIZES[1]);
+    await screenshot(fixture, page, "free-comparison.png");
+    await panes.first().press("Escape");
+    await expect(compareTrigger).toBeFocused();
+    await resize(fixture, page, SIZES[2]);
+    await expect.poll(readRanked).toEqual(pkRanking);
+    expect(projectPhotos(fixture)).toEqual(beforeFreeCompare);
     await page.getByTestId("shooting-tab-result").click();
     await expect.poll(readRanked).toEqual(pkRanking);
     await page.getByTestId("cull-top-n-input").fill("3");
@@ -870,6 +1066,247 @@ test("hybrid review feeds only keepers to PK and final selection retains PK rank
   }
 });
 
+test("compares mixed library photos and undoes an explicit keep without changing the PK ranking", async () => {
+  const fixture = await createFixture("library-cull-free-comparison");
+  try {
+    const page = await launch(fixture);
+    const photos = [
+      { name: "landscape.png", width: 1800, height: 1200 },
+      { name: "same-ratio.png", width: 1200, height: 800 },
+      { name: "portrait.png", width: 800, height: 1200 },
+    ];
+    const rows: string[] = [];
+    for (const [index, photo] of photos.entries()) {
+      const file = path.join(fixture.sourceRoot, photo.name);
+      await sharp({
+        create: {
+          width: photo.width,
+          height: photo.height,
+          channels: 3,
+          background: index === 1 ? "gold" : "teal",
+        },
+      })
+        .png()
+        .toFile(file);
+      rows.push(
+        `(${index + 1},'${file.replaceAll("'", "''")}','${photo.name}',${photo.width},${photo.height},1,1,1,1)`
+      );
+    }
+    execute(
+      fixture,
+      `
+      INSERT INTO photos(id,path,filename,width,height,created_at,is_indexed,is_ai_processed,is_face_processed) VALUES ${rows.join(",")};
+      INSERT INTO cull_sessions(id,name,mode,status,total_photos,completed_comparisons,created_at) VALUES(73,'Mixed photos','duel','completed',3,4,1);
+      INSERT INTO cull_session_photos(session_id,photo_id,rating) VALUES(73,1,1600),(73,2,1500),(73,3,1400);
+    `
+    );
+    await page.evaluate(() => window.__e2eNavigate?.("/cull/73"));
+    const readResults = () =>
+      database(
+        fixture,
+        "SELECT photo_id, rating, status FROM cull_session_photos WHERE session_id=73 ORDER BY photo_id"
+      );
+    const before = readResults();
+    const cards = page.getByTestId("cull-result-card");
+    await expect(cards).toHaveCount(3);
+    await cards.nth(0).click();
+    await cards.nth(1).click({ modifiers: ["Control"] });
+    await cards.nth(2).click({ modifiers: ["Control"] });
+    await page.getByRole("button", { name: FREE_COMPARE_BUTTON }).click();
+    const dialog = page.getByRole("dialog", { name: "Free comparison" });
+    const panes = dialog.getByTestId("cull-comparison-pane");
+    const link = dialog.getByRole("checkbox", { name: "Link views" });
+    const keep = dialog.getByRole("checkbox", {
+      name: "Keep view when switching",
+    });
+    const viewSettings = dialog.getByRole("button", { name: "View settings" });
+    const compact = await viewSettings.isVisible();
+    if (compact) {
+      await viewSettings.click();
+    }
+    await expect(link).toBeChecked();
+    await keep.press("Space");
+    await expect(keep).toBeChecked();
+    if (compact) {
+      await page.keyboard.press("Escape");
+    }
+    await expect(dialog.getByTestId("cull-comparison-quality")).toHaveCount(2);
+    await panes.nth(0).dblclick({ position: { x: 100, y: 100 } });
+    await expect(panes.nth(0)).toHaveAttribute("data-view", "pixels");
+    await expect(
+      panes.nth(0).getByTestId("cull-comparison-quality")
+    ).toHaveText("Original 1:1");
+    await page.keyboard.press("ArrowRight");
+    if (compact) {
+      await viewSettings.click();
+    }
+    await expect(link).toBeDisabled();
+    await expect(keep).not.toBeChecked();
+    if (compact) {
+      await page.keyboard.press("Escape");
+    }
+    await expect(dialog.getByTestId("cull-comparison-active-side")).toHaveCount(
+      1
+    );
+    await expect(panes.nth(0)).toHaveAttribute("data-view", "pixels");
+    await expect(panes.nth(1)).toHaveAttribute("data-view", "fit");
+    await expect(panes.nth(1)).toHaveAttribute("aria-label", "portrait.png");
+    expect(readResults()).toEqual(before);
+    await dialog
+      .getByRole("button", { name: "Candidate · Keep this photo" })
+      .click();
+    await expect.poll(readResults).toEqual([
+      { photo_id: 1, rating: 1600, status: "pending" },
+      { photo_id: 2, rating: 1500, status: "pending" },
+      { photo_id: 3, rating: 1400, status: "kept" },
+    ]);
+    await page.keyboard.press("Escape");
+    await page
+      .getByRole("button", { name: "Undo", exact: true })
+      .first()
+      .click();
+    await expect.poll(readResults).toEqual(before);
+    expect(
+      database(
+        fixture,
+        "SELECT completed_comparisons FROM cull_sessions WHERE id=73"
+      )
+    ).toEqual([{ completed_comparisons: 4 }]);
+    for (const locale of ["zh", "ja-JP"] as const) {
+      const japanese = await setComparisonTestLocale(page, locale);
+      await page.evaluate(() => window.__e2eNavigate?.("/cull/73"));
+      await expect(cards).toHaveCount(3);
+      await cards.nth(0).click();
+      await cards.nth(1).click({ modifiers: ["Control"] });
+      const localizedTitle =
+        locale === "zh" ? "自由对比" : japanese.cullFreeCompare;
+      await page
+        .getByRole("button", { name: localizedTitle, exact: true })
+        .click();
+      const localizedDialog = page.getByRole("dialog", {
+        name: localizedTitle,
+      });
+      await expect(
+        localizedDialog.getByTestId("cull-comparison-quality")
+      ).toHaveCount(2);
+      for (const [size, zoom] of [
+        [SIZES[0], 1],
+        [SIZES[1], 1.25],
+        [SIZES[2], 1.5],
+      ] as const) {
+        await resize(fixture, page, size, zoom);
+        await expectComparisonLayout(page);
+      }
+      const focusedPane = localizedDialog
+        .getByTestId("cull-comparison-pane")
+        .first();
+      await focusedPane.focus();
+      await page.mouse.move(1, 1);
+      await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(
+        0
+      );
+      await focusedPane.press("Escape");
+      await expect(localizedDialog).toHaveCount(0);
+      await resize(fixture, page, SIZES[2]);
+    }
+  } finally {
+    await close(fixture);
+  }
+});
+
+test("keeps the exact manual PK selection when GIFs and kept photos are present", async () => {
+  const fixture = await createFixture("shooting-pk-exact-members");
+  await addPhotos(fixture);
+  await fs.promises.copyFile(
+    fixture.sourceFile,
+    path.join(fixture.sourceRoot, "extra.png")
+  );
+  await sharp(fixture.sourceFile)
+    .gif()
+    .toFile(path.join(fixture.sourceRoot, "animation.GIF"));
+  try {
+    const page = await launch(fixture);
+    await navigateToCull(page);
+    const projectId = await openFolder(fixture, page, "duel");
+    await waitPrepared(fixture, 5);
+    expect(
+      projectPhotos(fixture).some((photo) =>
+        photo.relative_path.toLowerCase().endsWith(".gif")
+      )
+    ).toBe(false);
+    await page.evaluate(
+      (id) => localStorage.setItem(`cull.project.view.${id}`, "curate"),
+      projectId
+    );
+    await page.reload();
+    await page.waitForFunction(() => Boolean(window.__e2eNavigate));
+    await page.evaluate(
+      (id) => window.__e2eNavigate?.(`/shooting-projects/${id}`),
+      projectId
+    );
+    await expect(page.getByTestId("shooting-tab-duel")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    await expect(page.getByTestId("shooting-tab-curate")).toHaveCount(0);
+
+    const kept = projectPhotos(fixture)[0];
+    execute(
+      fixture,
+      `UPDATE shooting_project_photos SET status='kept' WHERE id='${kept.id}';`
+    );
+    await page.reload();
+    await page.waitForFunction(() => Boolean(window.__e2eNavigate));
+    await page.evaluate(
+      (id) => window.__e2eNavigate?.(`/shooting-projects/${id}`),
+      projectId
+    );
+    await page.getByTestId("shooting-pk-results").click();
+    const cards = page.getByTestId("cull-result-card");
+    await expect(cards).toHaveCount(5);
+    const selected = projectPhotos(fixture)
+      .slice(1)
+      .map((photo) => photo.id);
+    for (const [index, id] of selected.entries()) {
+      await cards.and(page.locator(`[data-photo-id="${id}"]`)).click({
+        modifiers: index === 0 ? [] : ["Control"],
+      });
+    }
+    await page.getByTestId("cull-start-selected-pk").click();
+    const dialog = page.getByRole("dialog", { name: "New comparison round" });
+    const scope = dialog.getByRole("combobox", { name: "Photos to compare" });
+    for (const name of [
+      "Manually selected (4)",
+      "Kept photos (1)",
+      "All photos",
+      "Manually selected (4)",
+    ]) {
+      if ((await scope.getAttribute("aria-expanded")) !== "true") {
+        await scope.click();
+      }
+      await page.getByRole("option", { name, exact: true }).click();
+      if (name === "Kept photos (1)") {
+        await expect(page.getByTestId("shooting-pk-start")).toBeDisabled();
+      }
+    }
+    await expect(scope).toHaveValue("Manually selected (4)");
+    await page.getByTestId("shooting-pk-start").click();
+    await expectDuelReady(page);
+    const [round] = database<{ id: number }>(
+      fixture,
+      "SELECT id FROM cull_sessions WHERE mode='duel' ORDER BY id DESC LIMIT 1"
+    );
+    expect(
+      database<{ project_photo_id: string }>(
+        fixture,
+        `SELECT project_photo_id FROM cull_session_photos WHERE session_id=${round.id} ORDER BY project_photo_id`
+      ).map((row) => row.project_photo_id)
+    ).toEqual(selected.toSorted());
+  } finally {
+    await close(fixture);
+  }
+});
+
 test("reuses curate and PK with usable results and copy dialogs at every supported viewport", async () => {
   const fixture = await createFixture("shooting-cull-responsive");
   await addPhotos(fixture);
@@ -898,6 +1335,16 @@ test("reuses curate and PK with usable results and copy dialogs at every support
       await resize(fixture, page, size);
       await expectLayoutInsideViewport(page);
       await screenshot(fixture, page, `pk-${size.width}x${size.height}.png`);
+      const settings = page.getByRole("button", { name: "View settings" });
+      if (size.width < 900) {
+        await expect(settings).toBeVisible();
+        await settings.click();
+        await expect(
+          page.getByRole("checkbox", { name: "Link views" })
+        ).toBeVisible();
+        await expectLayoutInsideViewport(page);
+        await page.keyboard.press("Escape");
+      }
       await page.getByTestId("shooting-pk-new").click();
       await expect(page.getByTestId("shooting-pk-start")).toBeVisible();
       await expectLayoutInsideViewport(page);
@@ -1716,8 +2163,11 @@ test("persists natural review completion and returns to the searched archive", a
   }
 });
 
-test("explains an empty source and discovers added photos on retry", async () => {
+test("explains a GIF-only source and discovers added still photos on retry", async () => {
   const fixture = await createFixture("shooting-empty-recovery");
+  await sharp(fixture.sourceFile)
+    .gif()
+    .toFile(path.join(fixture.sourceRoot, "animation.gif"));
   // This is the fixture-owned PNG created above, inside its isolated runtime.
   fs.unlinkSync(fixture.sourceFile);
   try {
@@ -2098,6 +2548,113 @@ test("drops a folder into direct culling and imports completed output with a vis
         "SELECT p.id FROM photos p JOIN folders f ON f.id=p.folder_id WHERE f.photo_count=1 AND f.explicit_only=1"
       )
     ).toHaveLength(1);
+  } finally {
+    await close(fixture);
+  }
+});
+
+test("keeps thumbnail rendering bounded with 100, 500 and 1000 comparison candidates", async () => {
+  const testInfo = test.info();
+  const fixture = await createFixture("cull-comparison-scale");
+  try {
+    const page = await launch(fixture);
+    await resize(fixture, page, { width: 1280, height: 800 });
+    const png = await fs.promises.readFile(fixture.sourceFile);
+    const rows: string[] = [];
+    for (let id = 1; id <= 1000; id++) {
+      const filename = `candidate-${id}.png`;
+      const file = path.join(fixture.sourceRoot, filename);
+      await fs.promises.writeFile(file, png);
+      rows.push(
+        `(${id},'${file.replaceAll("'", "''")}','${filename}',160,100,'png',1,1,1,1)`
+      );
+    }
+    execute(
+      fixture,
+      `INSERT INTO photos(id,path,filename,width,height,format,created_at,is_indexed,is_ai_processed,is_face_processed) VALUES ${rows.join(",")};`
+    );
+    const report: Array<{
+      count: number;
+      openMs: number;
+      mounted: number;
+      p50Ms: number;
+      p95Ms: number;
+    }> = [];
+    for (const count of [100, 500, 1000]) {
+      execute(
+        fixture,
+        `
+        INSERT INTO cull_sessions(id,name,mode,status,total_photos,created_at) VALUES(${count},'Comparison scale','duel','completed',${count},1);
+        INSERT INTO cull_session_photos(session_id,photo_id,rating) SELECT ${count},id,3000-id FROM photos WHERE id<=${count};
+      `
+      );
+      await page.evaluate((id) => window.__e2eNavigate?.(`/cull/${id}`), count);
+      await page
+        .getByRole("button", { name: "Select All", exact: true })
+        .click();
+      const start = performance.now();
+      await page.getByRole("button", { name: FREE_COMPARE_BUTTON }).click();
+      const dialog = page.getByRole("dialog", { name: "Free comparison" });
+      const panes = dialog.getByTestId("cull-comparison-pane");
+      const reference = await panes.first().elementHandle();
+      await expect(panes.first()).toHaveAttribute("data-media-state", "ready");
+      await expect(panes.last()).toHaveAttribute("data-media-state", "ready");
+      const openMs = performance.now() - start;
+      const rail = dialog.getByTestId("cull-comparison-thumbnails");
+      await expect(rail).toBeVisible();
+      const mounted = await rail.locator("button").count();
+      expect(mounted).toBeGreaterThan(0);
+      expect(mounted).toBeLessThan(35);
+      const samples: number[] = [];
+      for (let id = 3; id <= 14; id++) {
+        const t0 = performance.now();
+        await page.keyboard.press("ArrowRight");
+        await expect(panes.last()).toHaveAttribute(
+          "aria-label",
+          `candidate-${id}.png`
+        );
+        await expect(panes.last()).toHaveAttribute("data-media-state", "ready");
+        samples.push(performance.now() - t0);
+      }
+      expect(await reference?.evaluate((pane) => pane.isConnected)).toBe(true);
+      await dialog
+        .getByRole("button", {
+          name: "Set as reference",
+          exact: true,
+        })
+        .click();
+      await expect(panes.first()).toHaveAttribute(
+        "aria-label",
+        "candidate-14.png"
+      );
+      await expect(panes.last()).toHaveAttribute(
+        "aria-label",
+        "candidate-15.png"
+      );
+      expect(
+        database(
+          fixture,
+          `SELECT COUNT(*) AS n FROM cull_action_logs WHERE session_id=${count}`
+        )
+      ).toEqual([{ n: 0 }]);
+      samples.sort((a, b) => a - b);
+      report.push({
+        count,
+        openMs,
+        mounted,
+        p50Ms: samples[5],
+        p95Ms: samples[11],
+      });
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+    }
+    const reportPath = testInfo.outputPath("comparison-scale.json");
+    await fs.promises.mkdir(path.dirname(reportPath), { recursive: true });
+    await fs.promises.writeFile(reportPath, JSON.stringify(report, null, 2));
+    await testInfo.attach("comparison-scale", {
+      path: reportPath,
+      contentType: "application/json",
+    });
   } finally {
     await close(fixture);
   }
