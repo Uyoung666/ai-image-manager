@@ -577,8 +577,8 @@ Choose:
 
 Compare two photos side by side:
 
-- `←` pick the left photo
-- `→` pick the right photo
+- `←` record a win for the left photo
+- `→` record a win for the right photo
 - `Space` or `↓` skip
 - `D` mark a draw
 - `Ctrl + Z` undo
@@ -586,7 +586,7 @@ Compare two photos side by side:
 - `0` fit to screen
 - Scroll to zoom, drag to pan, double-click to toggle actual pixels
 
-Both sides can synchronize zoom and pan. Sync may be unavailable for photos with very different aspect ratios. Multiple comparisons produce an Elo-based ranking, and a break reminder appears after extended comparison.
+Compatible photos can link zoom and pan. Enable **Keep view when switching** to reuse the same position on compatible pairs. Hold Shift while using the mouse to adjust one side. The quality badge shows whether the displayed resource is a preview or the original. Comparisons produce an Elo ranking. If a library photo becomes temporarily unavailable, retry or view the current results while the round remains active. After a round ends automatically, use **Undo last PK decision** in results to reopen it.
 
 ### Curate mode
 
@@ -604,6 +604,7 @@ Zoom, pan, EXIF review, and actual-pixel inspection work the same way as in PK m
 The result view supports:
 
 - Sorting by rating, status, or date
+- Select at least two ranked photos for **Free comparison**. Use the arrows to switch candidates. **Set as reference** advances to the next unseen candidate when one remains and swaps sides when comparing two photos. Use the top toolbar to adjust the view. In a narrow window, open **View settings** for the switches. Press `?` for shortcuts. **Keep this photo** records the selection.
 - Entering a count and marking Top-N as kept
 - Batch keep, reject, album, and export actions
 - Moving rejected photos to the 30-day trash
@@ -620,6 +621,8 @@ Use **Import-free culling** in the sidebar or culling page, or drop a folder ont
 ### Choose a workflow and review results
 
 Choose **Curate**, **Direct PK**, or **Curate then PK**. The default uses the folder name and Curate. Start after the first usable photo is discovered while scanning and previews continue in the background. PK workflows remember the quick, standard or fine comparison strategy. Projects save decisions and comparison progress automatically.
+
+**Direct PK** shows the PK and Results pages. New culling tasks and PK rounds skip GIF files.
 
 The combined workflow compares only keepers; unreviewed photos are excluded when Curate ends early. With fewer than two keepers, go directly to results. Results show final selections and individual PK rounds. Start a new round from a selected subset if needed. Comparisons alone do not change the final keep list. Explicitly applying the top N changes only that round's candidates and supports undo; photos outside the round stay unchanged. Non-participants have no rank for that round.
 
