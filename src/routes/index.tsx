@@ -3022,7 +3022,6 @@ function HomePage() {
           photoCount: selectedIds.size,
         }}
         cull={{
-          defaultName: `${t("cullTitle")} · ${cullPhotoIds.length} ${t("photos")}`,
           onClose: () => setCullPhotoIds([]),
           onCreated: (sessionId) => {
             setCullPhotoIds([]);

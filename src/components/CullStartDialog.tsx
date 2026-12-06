@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { Eye, Swords } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -12,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { SmoothInput } from "@/components/ui/smooth-input";
+import { cullSourceStatusKey } from "@/utils/cull-photo-format";
 
 interface CullStartDialogProps {
   defaultName?: string;
@@ -54,6 +56,13 @@ export function CullStartDialog({
     "time"
   );
   const [creating, setCreating] = useState(false);
+  const countQuery = useQuery({
+    enabled: open,
+    queryKey: ["cull", "eligible-count", photoIds],
+    queryFn: () => cullActions.countCullSourcePhotos({ photoIds }),
+  });
+  const count = countQuery.data;
+  const canStart = count !== undefined && count >= (mode === "curate" ? 1 : 2);
 
   useEffect(() => {
     if (open) {
@@ -63,24 +72,24 @@ export function CullStartDialog({
 
   const estimatedActions = useMemo(() => {
     if (mode === "curate") {
-      return photoIds.length;
+      return count ?? 0;
     }
     const { minComparisons, recompareFactor } = getPkWorkConfig(pkMode);
     return (
-      Math.ceil((photoIds.length * minComparisons) / 2) +
-      Math.ceil(photoIds.length * recompareFactor)
+      Math.ceil(((count ?? 0) * minComparisons) / 2) +
+      Math.ceil((count ?? 0) * recompareFactor)
     );
-  }, [mode, photoIds.length, pkMode]);
+  }, [mode, count, pkMode]);
 
   async function createSession() {
-    if (creating || photoIds.length < 2) {
+    if (creating || !canStart) {
       return;
     }
     setCreating(true);
     try {
       const session = (await cullActions.createSession({
         mode,
-        name: name.trim() || `${t("cullTitle")} · ${photoIds.length}`,
+        name: name.trim() || `${t("cullTitle")} · ${count}`,
         photoIds,
         pkMode,
         sortStrategy,
@@ -88,7 +97,15 @@ export function CullStartDialog({
       onCreated(session.id);
     } catch (error) {
       console.error("[CullStartDialog] create failed:", error);
-      toast.error(t("cullCreateSessionFailed"));
+      const message = error instanceof Error ? error.message : "";
+      toast.error(
+        t(
+          message === "cullNoEligiblePhotos" ||
+            message === "cullProject.pkNeedTwo"
+            ? message
+            : "cullCreateSessionFailed"
+        )
+      );
     } finally {
       setCreating(false);
     }
@@ -100,7 +117,7 @@ export function CullStartDialog({
         <DialogHeader>
           <DialogTitle>{t("cullNew")}</DialogTitle>
           <DialogDescription>
-            {t("cullSelectedSource", { count: photoIds.length })}
+            {t(cullSourceStatusKey(count, countQuery.isError), { count })}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
@@ -168,9 +185,13 @@ export function CullStartDialog({
               ))}
             </div>
           )}
-          <p className="text-[11px] text-muted-foreground">
-            {t("cullEstimatedActions", { count: estimatedActions })}
-          </p>
+          {count !== undefined && count > 0 && (
+            <p className="text-[11px] text-muted-foreground">
+              {canStart
+                ? t("cullEstimatedActions", { count: estimatedActions })
+                : t("cullProject.pkNeedTwo")}
+            </p>
+          )}
         </div>
         <DialogFooter>
           <button
@@ -182,7 +203,7 @@ export function CullStartDialog({
           </button>
           <button
             className="rounded-[6px] bg-primary px-4 py-2 text-[12px] text-primary-foreground disabled:opacity-50"
-            disabled={creating || photoIds.length < 2}
+            disabled={creating || !canStart}
             onClick={createSession}
             type="button"
           >

@@ -7,7 +7,8 @@ export interface CullWriteState {
 /** Report actual IPC acknowledgements, including writes made from result views. */
 export async function trackCullWrite<T>(
   scopeId: number | string,
-  write: () => Promise<T>
+  write: () => Promise<T>,
+  accepted: (result: T) => boolean = () => true
 ): Promise<T> {
   const report = (state: CullWriteState["state"]) =>
     window.dispatchEvent(
@@ -18,7 +19,7 @@ export async function trackCullWrite<T>(
   report("saving");
   try {
     const result = await write();
-    report("saved");
+    report(accepted(result) ? "saved" : "error");
     return result;
   } catch (error) {
     report("error");

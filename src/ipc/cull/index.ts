@@ -5,6 +5,7 @@ import {
   batchUpdatePhotoStatus,
   clearArchivedTasks,
   completeSession,
+  countCullSourcePhotos,
   createSession,
   deleteSession,
   duplicateSession,
@@ -23,6 +24,7 @@ import {
   startProjectSession,
   submitComparison,
   undoLastAction,
+  undoLastDuelDecision,
   updatePhotoStatus,
 } from "./handlers";
 import { getPhotoExif, getPhotoMedia } from "./media";
@@ -38,6 +40,7 @@ export const cull = {
   applyProjectPkTopN,
   batchUpdatePhotoStatus,
   completeSession,
+  countCullSourcePhotos,
   createSession,
   deleteSession,
   duplicateSession,
@@ -54,5 +57,6 @@ export const cull = {
   skipSimilarPhotos,
   submitComparison,
   undoLastAction,
+  undoLastDuelDecision,
   updatePhotoStatus,
 };

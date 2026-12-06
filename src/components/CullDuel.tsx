@@ -1,18 +1,22 @@
 // biome-ignore-all lint/a11y/noStaticElementInteractions: scoped component lint cleanup preserves existing UI behavior
 // biome-ignore-all lint/a11y/noNoninteractiveElementInteractions: scoped component lint cleanup preserves existing UI behavior
-import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import {
-  CheckCircle2,
-  HelpCircle,
-  Link,
-  Swords,
-  Undo2,
-  Unlink,
-} from "lucide-react";
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { CheckCircle2, HelpCircle, Swords, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { cullActions } from "@/actions/cull";
+import { CullComparisonControls } from "@/components/CullComparisonControls";
+import {
+  type ComparisonMediaState,
+  CullComparisonPane,
+  cullComparisonIdentity,
+} from "@/components/CullComparisonPane";
 import { CullWaitingState } from "@/components/CullWaitingState";
 import {
   Dialog,
@@ -28,16 +32,13 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import {
-  ZoomableImage,
-  type ZoomableImageHandle,
-  type ZoomState,
-} from "@/components/ZoomableImage";
 import { useChromeVisibility } from "@/hooks/use-chrome-visibility";
+import { useCullComparison } from "@/hooks/use-cull-comparison";
 import { useDebouncedFlag } from "@/hooks/use-debounced-flag";
+import { PK_MODE_CONFIG } from "@/ipc/cull/elo";
 import type { SessionSummary } from "@/routes/cull.$sessionId";
 import type { CullAvailability } from "@/types/cull";
-import { type CullMediaPhoto, getCullProjectPreview } from "@/utils/cull-media";
+import type { CullMediaPhoto } from "@/utils/cull-media";
 import { cullShortcutBlocked } from "@/utils/cull-shortcuts";
 
 // ── Types ──
@@ -83,6 +84,7 @@ interface ExifData {
 
 interface PairResult {
   availability?: CullAvailability;
+  changedLibraryPhotos?: number;
   done: boolean;
   pair?: PairItem[];
   phase?: string;
@@ -94,6 +96,7 @@ interface PairResult {
     remaining: number;
     ready?: number;
   };
+  unavailableLibraryPhotos?: number;
   waiting?: boolean;
 }
 
@@ -103,11 +106,37 @@ interface CullDuelProps {
   onMutationSuccess: () => void;
   onReview?: () => void;
   onSourceDetails?: () => void;
+  onViewResults?: () => void;
   session: Pick<
     SessionSummary,
     "id" | "mode" | "pkMode" | "totalPhotos" | "completedComparisons" | "status"
   >;
 }
+
+function useExifHover() {
+  const [visible, setVisible] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const hide = useCallback(() => {
+    clearTimeout(timer.current);
+    setVisible(false);
+  }, []);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return {
+    visible,
+    hide,
+    enter: () => {
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setVisible(true), 400);
+    },
+  };
+}
+
+const PAIR_REASON = {
+  similarity: "cullPairReasonSimilarity",
+  fill: "cullPairReasonExploration",
+  rating: "cullPairReasonRating",
+  recompare: "cullPairReasonRecheck",
+} as const;
 
 const FATIGUE_THRESHOLD = 100;
 const MAX_FATIGUE_REMINDERS = 2;
@@ -142,31 +171,36 @@ export function CullDuel({
   onMutationSuccess,
   onSourceDetails,
   onReview,
+  onViewResults,
   onCompleted,
 }: CullDuelProps) {
   const { t } = useTranslation();
-  const requestedPreviewIdsRef = useRef(new Set<number>());
-  const [previewResolutions, setPreviewResolutions] = useState<
-    Record<
-      number,
-      {
-        path: string | null;
-        useOriginal: boolean;
-        previewUrl?: string;
-        originalUrl?: string;
-      }
-    >
-  >({});
+  const queryClient = useQueryClient();
+  const [feedback, setFeedback] = useState<{
+    key: string;
+    token: number;
+  } | null>(null);
+  useEffect(() => {
+    if (!feedback) {
+      return;
+    }
+    const timer = setTimeout(() => setFeedback(null), 2200);
+    return () => clearTimeout(timer);
+  }, [feedback]);
 
   // React 19: mark pair-switch state as non-urgent transition
   const [isTransitioning, startTransition] = useTransition();
 
   // Increment to trigger a fresh getNextPair IPC call
   const [pairFetchId, setPairFetchId] = useState(0);
+  const roundKey = `${session.id}:${pairFetchId}`;
+  const lockedRound = useRef<string | null>(null);
 
   // EXIF hover overlay visibility per side — React state ensures clean transition start
-  const [showExifLeft, setShowExifLeft] = useState(false);
-  const [showExifRight, setShowExifRight] = useState(false);
+  const leftExif = useExifHover();
+  const rightExif = useExifHover();
+  const hideLeftExif = leftExif.hide;
+  const hideRightExif = rightExif.hide;
 
   // Accumulates broken-photo IDs across the session; never cleared on
   // successful mutations because a broken photo stays broken. Sent to
@@ -212,80 +246,19 @@ export function CullDuel({
   const stats = pairData?.stats ?? null;
   const isSessionCompleted = done || session.status === "completed";
 
-  useEffect(() => {
-    if (!pair) {
-      return;
-    }
-    let active = true;
-    for (const item of pair) {
-      if (item.photo.source?.kind !== "project") {
-        continue;
-      }
-      cullActions
-        .getPhotoMedia({
-          sessionId: session.id,
-          sessionPhotoId: item.sessionPhotoId,
-        })
-        .then((media) => {
-          if (active && media) {
-            setPreviewResolutions((current) => ({
-              ...current,
-              [item.photo.id]: {
-                path: null,
-                useOriginal: false,
-                previewUrl: media.previewUrl,
-                originalUrl: media.originalUrl ?? undefined,
-              },
-            }));
-          }
-        })
-        .catch(() => {
-          /* Existing prepared preview remains usable if media resolution fails. */
-        });
-    }
-    return () => {
-      active = false;
-    };
-  }, [pair, session.id]);
-
-  // 懒触发生成对比预览：直接更新本地资源，避免生成完成后刷新整个 PK 页面。
-  useEffect(() => {
-    if (!pair) {
-      return;
-    }
-    for (const item of pair) {
-      if (
-        !(
-          item.photo.source?.kind === "project" ||
-          item.photo.duelPreviewPath ||
-          requestedPreviewIdsRef.current.has(item.photo.id)
-        )
-      ) {
-        const photoId = item.photo.id;
-        requestedPreviewIdsRef.current.add(photoId);
-        cullActions
-          .ensureDuelPreview({ photoId })
-          .then((result) => {
-            const resolved = result as {
-              duelPreviewPath: string | null;
-              strategy?: "use_original";
-            };
-            setPreviewResolutions((current) => ({
-              ...current,
-              [photoId]: {
-                path: resolved.duelPreviewPath,
-                useOriginal: resolved.strategy === "use_original",
-              },
-            }));
-          })
-          .catch(() => {
-            requestedPreviewIdsRef.current.delete(photoId);
-          });
-      }
-    }
-  }, [pair]);
-
-  // useMutation.isPending drives button locking — no manual submittingRef
+  const identities = [
+    pair?.[0] && cullComparisonIdentity(pair[0].sessionPhotoId, pair[0].photo),
+    pair?.[1] && cullComparisonIdentity(pair[1].sessionPhotoId, pair[1].photo),
+  ] as const;
+  const comparison = useCullComparison([...identities]);
+  const leftKey = JSON.stringify([session.id, identities[0]]);
+  const rightKey = JSON.stringify([session.id, identities[1]]);
+  const [visiblePhotos, setVisiblePhotos] = useState<[string, string]>([
+    "",
+    "",
+  ]);
+  const pairVisible =
+    visiblePhotos[0] === leftKey && visiblePhotos[1] === rightKey;
 
   const submitMutation = useMutation({
     mutationFn: async (params: {
@@ -293,20 +266,24 @@ export function CullDuel({
       loserId: number;
       isDraw?: boolean;
     }) => {
-      return (await cullActions.submitComparison({
-        sessionId: session.id,
-        ...params,
-      })) as unknown;
+      const leftWins = params.winnerId === pair?.[0]?.sessionPhotoId;
+      await cullActions.submitComparison({ sessionId: session.id, ...params });
+      if (params.isDraw) {
+        return "cullCompareDrawSaved";
+      }
+      return leftWins ? "cullCompareLeftSaved" : "cullCompareRightSaved";
     },
-    onSuccess: () => {
+    onSuccess: (key) => {
+      setFeedback({ key, token: Date.now() });
       onMutationSuccess();
       startTransition(() => {
         setPairFetchId((n) => n + 1);
-        setShowExifLeft(false);
-        setShowExifRight(false);
+        hideLeftExif();
+        hideRightExif();
       });
     },
     onError: (err) => {
+      lockedRound.current = null;
       console.error("[submitComparison] failed:", err);
       toast.error(t("cullActionFailed"));
     },
@@ -314,20 +291,30 @@ export function CullDuel({
 
   const skipMutation = useMutation({
     mutationFn: async (params: { photoAId: number; photoBId: number }) => {
-      return (await cullActions.recordSkip({
+      const result = await cullActions.recordSkip({
         sessionId: session.id,
         ...params,
-      })) as unknown;
+      });
+      if (!result.success) {
+        throw new Error(result.reason);
+      }
     },
     onSuccess: () => {
+      setFeedback({ key: "cullCompareSkipped", token: Date.now() });
       onMutationSuccess();
       startTransition(() => {
         setPairFetchId((n) => n + 1);
-        setShowExifLeft(false);
-        setShowExifRight(false);
+        hideLeftExif();
+        hideRightExif();
       });
     },
     onError: (err) => {
+      lockedRound.current = null;
+      if (err.message === "CULL_SESSION_COMPLETED") {
+        onMutationSuccess();
+        onViewResults?.();
+        setPairFetchId((value) => value + 1);
+      }
       console.error("[recordSkip] failed:", err);
       toast.error(t("cullActionFailed"));
     },
@@ -335,35 +322,44 @@ export function CullDuel({
 
   const undoMutation = useMutation({
     mutationFn: async () => {
-      return (await cullActions.undoLastAction({
+      return await cullActions.undoLastAction({
         sessionId: session.id,
-      })) as unknown;
+      });
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
+      if (!result.success) {
+        lockedRound.current = null;
+        toast.info(t("cullNothingToUndo"));
+        return;
+      }
+      setFeedback({ key: "cullCompareUndone", token: Date.now() });
       onMutationSuccess();
       startTransition(() => {
         setPairFetchId((n) => n + 1);
-        setShowExifLeft(false);
-        setShowExifRight(false);
+        hideLeftExif();
+        hideRightExif();
       });
     },
     onError: (err) => {
+      lockedRound.current = null;
       console.error("[undoLastAction] failed:", err);
       toast.error(t("cullActionFailed"));
     },
   });
 
   const completeMutation = useMutation({
-    mutationFn: async () => {
-      return (await cullActions.completeSession({
+    mutationFn: async (natural: boolean) => {
+      return await cullActions.completeSession({
         sessionId: session.id,
-      })) as unknown;
+        natural,
+      });
     },
     onSuccess: () => {
       onMutationSuccess();
-      onCompleted?.();
+      (onCompleted ?? onViewResults)?.();
     },
     onError: (err) => {
+      lockedRound.current = null;
       console.error("[completeSession] failed:", err);
       toast.error(t("cullActionFailed"));
     },
@@ -383,7 +379,7 @@ export function CullDuel({
       return;
     }
     autoCompleteSessionRef.current = session.id;
-    completeMutation.mutate();
+    completeMutation.mutate(true);
   }, [
     completeMutation.mutate,
     done,
@@ -399,7 +395,47 @@ export function CullDuel({
     undoMutation.isPending ||
     completeMutation.isPending ||
     pairQuery.isFetching ||
-    isTransitioning;
+    pairQuery.isPlaceholderData ||
+    isTransitioning ||
+    lockedRound.current === roundKey;
+
+  const acquireRound = useCallback(() => {
+    // Keep the synchronous gate through acknowledgement and placeholder data.
+    if (isSubmitting || lockedRound.current === roundKey) {
+      return false;
+    }
+    lockedRound.current = roundKey;
+    return true;
+  }, [isSubmitting, roundKey]);
+
+  const { mutate: submitComparison } = submitMutation;
+  const { mutate: skipPair } = skipMutation;
+  const { mutate: undoComparison } = undoMutation;
+
+  const decide = useCallback(
+    (current: PairItem[], decision: "left" | "right" | "draw" | "skip") => {
+      if ((decision !== "skip" && !pairVisible) || !acquireRound()) {
+        return;
+      }
+      const [a, b] = current;
+      if (decision === "skip") {
+        skipPair({ photoAId: a.sessionPhotoId, photoBId: b.sessionPhotoId });
+        return;
+      }
+      submitComparison({
+        winnerId: (decision === "right" ? b : a).sessionPhotoId,
+        loserId: (decision === "right" ? a : b).sessionPhotoId,
+        ...(decision === "draw" && { isDraw: true }),
+      });
+    },
+    [acquireRound, pairVisible, skipPair, submitComparison]
+  );
+
+  const undoDecision = useCallback(() => {
+    if (acquireRound()) {
+      undoComparison();
+    }
+  }, [acquireRound, undoComparison]);
 
   // On image load failure: track the broken ID in erroredPhotosRef,
   // then skip to next pair without submitting a comparison.
@@ -411,6 +447,9 @@ export function CullDuel({
       }
 
       const errored = side === "left" ? current[0] : current[1];
+      if (!errored || erroredPhotosRef.current.has(errored.sessionPhotoId)) {
+        return;
+      }
       erroredPhotosRef.current.add(errored.sessionPhotoId);
 
       toast.warning(t("cullPhotoUnavailable"), { duration: 2500 });
@@ -418,52 +457,35 @@ export function CullDuel({
       // Skip without submitting — server-side progress stays correct
       startTransition(() => {
         setPairFetchId((n) => n + 1);
-        setShowExifLeft(false);
-        setShowExifRight(false);
+        hideLeftExif();
+        hideRightExif();
       });
     },
-    [pairQuery.data?.pair, t]
+    [pairQuery.data?.pair, t, hideLeftExif, hideRightExif]
   );
-  const handleLeftImageError = useCallback(
-    () => handleImageError("left"),
-    [handleImageError]
-  );
-  const handleRightImageError = useCallback(
-    () => handleImageError("right"),
-    [handleImageError]
-  );
-
-  // Zoom sync between left/right images
-  const [syncZoom, setSyncZoom] = useState(true);
-  const leftZoomRef = useRef<ZoomableImageHandle | null>(null);
-  const rightZoomRef = useRef<ZoomableImageHandle | null>(null);
-
-  const sameRatio = pair
-    ? Math.abs(
-        pair[0].photo.width / pair[0].photo.height -
-          pair[1].photo.width / pair[1].photo.height
-      ) < 0.02
-    : false;
-
-  const effectiveSync = syncZoom && sameRatio;
-
-  const handleLeftZoomSync = useCallback(
-    (state: ZoomState) => {
-      if (!effectiveSync) {
-        return;
+  const reportLeftMedia = useCallback(
+    (state: ComparisonMediaState) => {
+      const key = state === "ready" ? leftKey : "";
+      setVisiblePhotos((current) =>
+        current[0] === key ? current : [key, current[1]]
+      );
+      if (state === "unavailable") {
+        handleImageError("left");
       }
-      rightZoomRef.current?.applySync(state);
     },
-    [effectiveSync]
+    [handleImageError, leftKey]
   );
-  const handleRightZoomSync = useCallback(
-    (state: ZoomState) => {
-      if (!effectiveSync) {
-        return;
+  const reportRightMedia = useCallback(
+    (state: ComparisonMediaState) => {
+      const key = state === "ready" ? rightKey : "";
+      setVisiblePhotos((current) =>
+        current[1] === key ? current : [current[0], key]
+      );
+      if (state === "unavailable") {
+        handleImageError("right");
       }
-      leftZoomRef.current?.applySync(state);
     },
-    [effectiveSync]
+    [handleImageError, rightKey]
   );
 
   // Dialogs, fatigue, EXIF
@@ -472,16 +494,30 @@ export function CullDuel({
   const [finishConfirmOpen, setFinishConfirmOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [fatigueOpen, setFatigueOpen] = useState(false);
-  const [lastReason, setLastReason] = useState<string | null>(null);
+  const reason = pairData?.reason;
+  const reasonKey =
+    reason && Object.hasOwn(PAIR_REASON, reason)
+      ? PAIR_REASON[reason as keyof typeof PAIR_REASON]
+      : undefined;
 
-  const shortcutsOpenRef = useRef(false);
+  const helpButton = useRef<HTMLButtonElement>(null);
+  const helpReturnFocus = useRef<HTMLElement | null>(null);
+  const openHelp = useCallback(() => {
+    helpReturnFocus.current =
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body
+        ? document.activeElement
+        : helpButton.current;
+    setShortcutsOpen(true);
+  }, []);
   const finishConfirmOpenRef = useRef(false);
   finishConfirmOpenRef.current = finishConfirmOpen;
   const fatigueOpenRef = useRef(false);
 
   // Chrome auto-hide: toolbars fade out after 2s of mouse inactivity
-  const chrome = useChromeVisibility({
-    forceVisible: finishConfirmOpen || fatigueOpen,
+  const { visible: chromeVisible, ...chromeBindings } = useChromeVisibility({
+    forceVisible:
+      finishConfirmOpen || fatigueOpen || shortcutsOpen || Boolean(feedback),
   });
 
   const comparisonCountRef = useRef(0);
@@ -523,7 +559,6 @@ export function CullDuel({
         }
         setExifLeft(ea as ExifData | null);
         setExifRight(eb as ExifData | null);
-        setLastReason(pairData?.reason ?? null);
 
         // Fatigue check
         comparisonCountRef.current++;
@@ -543,7 +578,7 @@ export function CullDuel({
     return () => {
       cancelled = true;
     };
-  }, [pair, pairData?.reason, session.id]);
+  }, [pair, session.id]);
 
   // Keyboard shortcuts — pair data via ref to avoid stale closures.
   // Mutation functions are stable references from useMutation.
@@ -551,26 +586,34 @@ export function CullDuel({
   pairRef.current = pair;
 
   useEffect(() => {
-    shortcutsOpenRef.current = shortcutsOpen;
-  }, [shortcutsOpen]);
-  useEffect(() => {
     fatigueOpenRef.current = fatigueOpen;
   }, [fatigueOpen]);
 
   useEffect(() => {
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: shortcut handler preserves the existing keyboard workflow
     function onKey(e: KeyboardEvent) {
-      if (cullShortcutBlocked(e)) {
+      if (e.repeat || cullShortcutBlocked(e)) {
         return;
       }
-      // ? 键始终处理（切换面板），不受面板打开状态影响
-      if (e.key === "?") {
+      if (
+        !(e.ctrlKey || e.metaKey || e.altKey || isSubmitting) &&
+        pairRef.current
+      ) {
+        if (e.key === "0") {
+          e.preventDefault();
+          comparison.reset();
+          return;
+        }
+        if (e.key === "+" || e.key === "=" || e.key === "-") {
+          e.preventDefault();
+          comparison.zoomBy(e.key === "-" ? -1 : 1);
+          return;
+        }
+      }
+      if (e.key === "?" && !(e.ctrlKey || e.metaKey || e.altKey)) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        setShortcutsOpen((prev) => {
-          shortcutsOpenRef.current = !prev;
-          return !prev;
-        });
+        openHelp();
         return;
       }
       if (fatigueOpenRef.current || finishConfirmOpenRef.current) {
@@ -581,56 +624,38 @@ export function CullDuel({
       }
       if (
         e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
+        e.target instanceof HTMLTextAreaElement ||
+        (e.target instanceof HTMLElement &&
+          e.target.closest("[data-cull-view-controls]"))
       ) {
         return;
       }
 
       const current = pairRef.current;
+      if (
+        (e.key === " " && e.target instanceof HTMLButtonElement) ||
+        e.altKey ||
+        e.metaKey ||
+        (e.ctrlKey && e.key !== "z")
+      ) {
+        return;
+      }
 
       if (e.key === "ArrowLeft" && current) {
         e.preventDefault();
-        if (isSubmitting) {
-          return;
-        }
-        submitMutation.mutate({
-          winnerId: current[0].sessionPhotoId,
-          loserId: current[1].sessionPhotoId,
-        });
+        decide(current, "left");
       } else if (e.key === "ArrowRight" && current) {
         e.preventDefault();
-        if (isSubmitting) {
-          return;
-        }
-        submitMutation.mutate({
-          winnerId: current[1].sessionPhotoId,
-          loserId: current[0].sessionPhotoId,
-        });
+        decide(current, "right");
       } else if ((e.key === " " || e.key === "ArrowDown") && current) {
         e.preventDefault();
-        if (isSubmitting) {
-          return;
-        }
-        skipMutation.mutate({
-          photoAId: current[0].sessionPhotoId,
-          photoBId: current[1].sessionPhotoId,
-        });
+        decide(current, "skip");
       } else if (e.key === "z" && e.ctrlKey) {
         e.preventDefault();
-        if (isSubmitting) {
-          return;
-        }
-        undoMutation.mutate();
+        undoDecision();
       } else if (e.key === "d" && !e.ctrlKey && !e.metaKey && current) {
         e.preventDefault();
-        if (isSubmitting) {
-          return;
-        }
-        submitMutation.mutate({
-          winnerId: current[0].sessionPhotoId,
-          loserId: current[1].sessionPhotoId,
-          isDraw: true,
-        });
+        decide(current, "draw");
       }
     }
     document.addEventListener("keydown", onKey, true);
@@ -638,9 +663,10 @@ export function CullDuel({
   }, [
     isSessionCompleted,
     isSubmitting,
-    submitMutation,
-    skipMutation,
-    undoMutation,
+    decide,
+    undoDecision,
+    comparison,
+    openHelp,
   ]);
 
   // showTransition 即时拦截交互，showSpinner 经 150ms 防抖避免频闪
@@ -688,6 +714,61 @@ export function CullDuel({
         >
           {t("retry")}
         </button>
+      </div>
+    );
+  }
+
+  if (
+    !pair &&
+    (pairData?.unavailableLibraryPhotos || pairData?.changedLibraryPhotos)
+  ) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 overflow-y-auto p-4 text-center">
+        {Boolean(pairData.unavailableLibraryPhotos) && (
+          <p role="status">
+            {t("cullLibraryMediaBlocked", {
+              count: pairData.unavailableLibraryPhotos,
+            })}
+          </p>
+        )}
+        {Boolean(pairData.changedLibraryPhotos) && (
+          <p>{t("libraryReliability.cullNeedsReview")}</p>
+        )}
+        <div className="flex flex-wrap justify-center gap-2">
+          <button
+            className="rounded border px-3 py-2"
+            onClick={() => {
+              erroredPhotosRef.current.clear();
+              queryClient.removeQueries({
+                queryKey: ["cull", "compare-preview"],
+                type: "inactive",
+              });
+              setPairFetchId((value) => value + 1);
+            }}
+            type="button"
+          >
+            {t("retry")}
+          </button>
+          <button
+            className="rounded border px-3 py-2"
+            onClick={onViewResults}
+            type="button"
+          >
+            {t("cullResult")}
+          </button>
+          <button
+            className="rounded border px-3 py-2"
+            disabled={isSubmitting}
+            onClick={() => {
+              if (acquireRound()) {
+                completeMutation.mutate(false);
+              }
+            }}
+            type="button"
+          >
+            {t("cullFinishAndViewResults")}
+          </button>
+        </div>
       </div>
     );
   }
@@ -776,59 +857,40 @@ export function CullDuel({
   return (
     <div
       className="relative flex h-full min-h-0 min-w-0 select-none flex-col overflow-hidden bg-black"
-      {...chrome}
+      {...chromeBindings}
     >
       {/* Top bar — glass overlay */}
       <div
-        className={`flex shrink-0 items-center justify-between gap-2 overflow-x-auto border-white/[0.06] border-b bg-background/70 px-3 py-1.5 backdrop-blur-xl transition-opacity duration-500 sm:px-6 sm:py-2 ${
-          chrome.visible ? "opacity-100" : "pointer-events-none opacity-0"
+        className={`@container flex shrink-0 flex-wrap items-center justify-between gap-2 border-white/[0.06] border-b bg-background/70 px-3 py-1.5 backdrop-blur-xl transition-opacity duration-500 sm:px-6 sm:py-2 ${
+          chromeVisible
+            ? "opacity-100"
+            : "pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100"
         }`}
       >
-        <span className="min-w-[6rem] flex-1 truncate whitespace-nowrap text-[11px] text-muted-foreground/70">
+        <span className="shrink-0 whitespace-nowrap font-medium text-foreground text-xs">
+          {t("cullCompareCount", {
+            count: stats?.completed ?? session.completedComparisons,
+          })}
+        </span>
+        <span className="min-w-0 flex-1 truncate whitespace-nowrap text-[11px] text-muted-foreground/70">
           {(() => {
             const pkCount = stats?.completed ?? session.completedComparisons;
             const totalPhotos = stats?.total ?? session.totalPhotos;
-            // Force 100% when completed; bail if all photos cascade-deleted
-            if (isSessionCompleted) {
-              return t("cullProgressDetail", {
-                pkCount,
-                totalWork: pkCount,
-                pct: 100,
-                count: 0,
-              });
-            }
             if (totalPhotos <= 0) {
-              return t("cullProgressDetail", {
-                pkCount,
-                totalWork: 0,
-                pct: 0,
-                count: 0,
-              });
+              return null;
             }
-            let minC = 8;
-            let recompareBudget = Math.ceil(totalPhotos * 0.15);
-            if (session.pkMode === "quick") {
-              minC = 5;
-              recompareBudget = 0;
-            } else if (session.pkMode === "fine") {
-              minC = 12;
-              recompareBudget = Math.ceil(totalPhotos * 0.3);
-            }
-            const totalWork = Math.max(
-              1,
-              Math.ceil((totalPhotos * minC) / 2) + recompareBudget
-            );
-            // Cap at 99 while active — only the completed guard pushes to 100
-            const pct = Math.min(99, Math.round((pkCount / totalWork) * 100));
-            const remainingPks = Math.max(0, totalWork - pkCount);
-            return t("cullProgressDetail", {
-              pkCount,
-              totalWork,
-              pct,
-              count: remainingPks,
+            const config =
+              PK_MODE_CONFIG[session.pkMode ?? "standard"] ??
+              PK_MODE_CONFIG.standard;
+            const totalWork =
+              Math.ceil((totalPhotos * config.minComparisons) / 2) +
+              Math.ceil(totalPhotos * config.recompareFactor);
+            return t("cullRemainingPks", {
+              count: Math.max(0, totalWork - pkCount),
             });
           })()}
         </span>
+        <CullComparisonControls comparison={comparison} />
         <span className="shrink-0 whitespace-nowrap rounded-[3px] bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
           {(() => {
             const labels: Record<string, string> = {
@@ -842,36 +904,13 @@ export function CullDuel({
           })()}
         </span>
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-          {sameRatio && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  aria-label={t("cullSyncZoomDesc")}
-                  className="flex items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground"
-                  onClick={() => {
-                    setSyncZoom((v) => !v);
-                  }}
-                  type="button"
-                >
-                  {syncZoom ? (
-                    <Link className="h-3 w-3" />
-                  ) : (
-                    <Unlink className="h-3 w-3" />
-                  )}
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>{t("cullSyncZoomDesc")}</TooltipContent>
-            </Tooltip>
-          )}
           <Tooltip>
             <TooltipTrigger asChild>
               <button
                 aria-label={t("keyboardHelpTitle")}
                 className="flex items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground"
-                onClick={() => {
-                  shortcutsOpenRef.current = true;
-                  setShortcutsOpen(true);
-                }}
+                onClick={openHelp}
+                ref={helpButton}
                 type="button"
               >
                 <HelpCircle className="h-3 w-3" />
@@ -892,7 +931,7 @@ export function CullDuel({
             className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
             data-testid="cull-duel-undo"
             disabled={isSubmitting}
-            onClick={() => undoMutation.mutate()}
+            onClick={undoDecision}
             type="button"
           >
             <Undo2 className="h-3 w-3" />
@@ -901,59 +940,44 @@ export function CullDuel({
         </div>
       </div>
 
-      {/* Photo pair — fade-in on swap */}
+      {/* Photo pair */}
       <div
         className={`relative flex min-h-0 min-w-0 flex-1 animate-photo-fade-in overflow-hidden ${
           showTransition ? "pointer-events-none" : ""
         }`}
-        key={pairFetchId}
       >
         {/* Left photo */}
         <div
           className="relative flex min-h-0 min-w-0 basis-1/2 flex-col items-center justify-center overflow-hidden"
           data-photo-id={left.photo.projectPhotoId ?? left.photo.id}
           data-testid="cull-duel-left"
-          onMouseEnter={() => setShowExifLeft(true)}
-          onMouseLeave={() => setShowExifLeft(false)}
+          onMouseEnter={leftExif.enter}
+          onMouseLeave={hideLeftExif}
         >
           <div
             className="min-h-0 w-full min-w-0 flex-1 overflow-hidden"
             data-zoom
           >
-            <ZoomableImage
-              alt={left.photo.filename}
-              duelPreviewPath={
-                left.photo.duelPreviewPath ??
-                previewResolutions[left.photo.id]?.path
-              }
-              enableOriginalOnZoom={true}
-              enableProgressiveLoading={true}
-              filePath={left.photo.path}
-              key={`L-${pairFetchId}`}
-              onError={handleLeftImageError}
-              onSync={handleLeftZoomSync}
-              originalUrl={
-                previewResolutions[left.photo.id]?.originalUrl ??
-                left.photo.originalUrl ??
-                undefined
-              }
-              originalWidth={left.photo.width}
-              previewUrl={
-                previewResolutions[left.photo.id]?.previewUrl ??
-                getCullProjectPreview(left.photo)
-              }
-              ref={leftZoomRef}
-              thumbnailPath={left.photo.thumbnailPath}
-              useOriginalAsPreview={
-                previewResolutions[left.photo.id]?.useOriginal ?? false
-              }
+            <CullComparisonPane
+              active={comparison.active === 0}
+              highlightActive={!comparison.linked}
+              itemId={left.sessionPhotoId}
+              key={leftKey}
+              onActivate={() => comparison.setActive(0)}
+              onChange={(view, solo) => comparison.changeView(0, view, solo)}
+              onInteraction={hideLeftExif}
+              onMediaState={reportLeftMedia}
+              onScaleChange={(scale) => comparison.setEffectiveScale(0, scale)}
+              photo={left.photo}
+              sessionId={session.id}
+              view={comparison.views[0]}
             />
           </div>
 
           {/* EXIF hover overlay — fades in on hover */}
           <div
             className={`pointer-events-none absolute right-0 bottom-0 left-0 z-10 transition-opacity duration-200 ${
-              showExifLeft ? "opacity-100" : "opacity-0"
+              leftExif.visible && !showTransition ? "opacity-100" : "opacity-0"
             }`}
           >
             <div className="mx-auto max-h-full max-w-[400px] overflow-hidden px-2 pb-12 sm:px-4 sm:pb-14">
@@ -978,16 +1002,10 @@ export function CullDuel({
           <div className="absolute right-0 bottom-2 left-0 z-10 flex justify-center sm:bottom-3">
             <button
               className="max-w-[calc(100%-1rem)] truncate rounded-full border border-white/20 bg-black/40 px-3 py-1.5 text-[12px] text-white/90 backdrop-blur-md transition-all hover:border-white/35 hover:bg-black/60 hover:text-white hover:shadow-[0_0_16px_-4px_rgba(0,0,0,0.3)] active:scale-[0.96] disabled:opacity-30 sm:px-4"
-              disabled={isSubmitting}
+              disabled={isSubmitting || !pairVisible}
               onClick={(e) => {
                 e.stopPropagation();
-                if (isSubmitting) {
-                  return;
-                }
-                submitMutation.mutate({
-                  winnerId: left.sessionPhotoId,
-                  loserId: right.sessionPhotoId,
-                });
+                decide(pair, "left");
               }}
               type="button"
             >
@@ -1015,47 +1033,33 @@ export function CullDuel({
           className="relative flex min-h-0 min-w-0 basis-1/2 flex-col items-center justify-center overflow-hidden"
           data-photo-id={right.photo.projectPhotoId ?? right.photo.id}
           data-testid="cull-duel-right"
-          onMouseEnter={() => setShowExifRight(true)}
-          onMouseLeave={() => setShowExifRight(false)}
+          onMouseEnter={rightExif.enter}
+          onMouseLeave={hideRightExif}
         >
           <div
             className="min-h-0 w-full min-w-0 flex-1 overflow-hidden"
             data-zoom
           >
-            <ZoomableImage
-              alt={right.photo.filename}
-              duelPreviewPath={
-                right.photo.duelPreviewPath ??
-                previewResolutions[right.photo.id]?.path
-              }
-              enableOriginalOnZoom={true}
-              enableProgressiveLoading={true}
-              filePath={right.photo.path}
-              key={`R-${pairFetchId}`}
-              onError={handleRightImageError}
-              onSync={handleRightZoomSync}
-              originalUrl={
-                previewResolutions[right.photo.id]?.originalUrl ??
-                right.photo.originalUrl ??
-                undefined
-              }
-              originalWidth={right.photo.width}
-              previewUrl={
-                previewResolutions[right.photo.id]?.previewUrl ??
-                getCullProjectPreview(right.photo)
-              }
-              ref={rightZoomRef}
-              thumbnailPath={right.photo.thumbnailPath}
-              useOriginalAsPreview={
-                previewResolutions[right.photo.id]?.useOriginal ?? false
-              }
+            <CullComparisonPane
+              active={comparison.active === 1}
+              highlightActive={!comparison.linked}
+              itemId={right.sessionPhotoId}
+              key={rightKey}
+              onActivate={() => comparison.setActive(1)}
+              onChange={(view, solo) => comparison.changeView(1, view, solo)}
+              onInteraction={hideRightExif}
+              onMediaState={reportRightMedia}
+              onScaleChange={(scale) => comparison.setEffectiveScale(1, scale)}
+              photo={right.photo}
+              sessionId={session.id}
+              view={comparison.views[1]}
             />
           </div>
 
           {/* EXIF hover overlay — fades in on hover */}
           <div
             className={`pointer-events-none absolute right-0 bottom-0 left-0 z-10 transition-opacity duration-200 ${
-              showExifRight ? "opacity-100" : "opacity-0"
+              rightExif.visible && !showTransition ? "opacity-100" : "opacity-0"
             }`}
           >
             <div className="mx-auto max-h-full max-w-[400px] overflow-hidden px-2 pb-12 sm:px-4 sm:pb-14">
@@ -1080,16 +1084,10 @@ export function CullDuel({
           <div className="absolute right-0 bottom-2 left-0 z-10 flex justify-center sm:bottom-3">
             <button
               className="max-w-[calc(100%-1rem)] truncate rounded-full border border-white/20 bg-black/40 px-3 py-1.5 text-[12px] text-white/90 backdrop-blur-md transition-all hover:border-white/35 hover:bg-black/60 hover:text-white hover:shadow-[0_0_16px_-4px_rgba(0,0,0,0.3)] active:scale-[0.96] disabled:opacity-30 sm:px-4"
-              disabled={isSubmitting}
+              disabled={isSubmitting || !pairVisible}
               onClick={(e) => {
                 e.stopPropagation();
-                if (isSubmitting) {
-                  return;
-                }
-                submitMutation.mutate({
-                  winnerId: right.sessionPhotoId,
-                  loserId: left.sessionPhotoId,
-                });
+                decide(pair, "right");
               }}
               type="button"
             >
@@ -1109,39 +1107,36 @@ export function CullDuel({
       {/* Bottom bar — glass overlay */}
       <div
         className={`flex shrink-0 items-center justify-start gap-2 overflow-x-auto border-white/[0.06] border-t bg-background/70 px-3 py-2 backdrop-blur-xl transition-opacity duration-500 sm:justify-center sm:gap-4 sm:px-6 sm:py-3 ${
-          chrome.visible ? "opacity-100" : "pointer-events-none opacity-0"
+          chromeVisible
+            ? "opacity-100"
+            : "pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100"
         }`}
       >
         <button
           className="shrink-0 whitespace-nowrap rounded-[6px] border border-border bg-secondary px-3 py-1.5 text-[12px] text-muted-foreground transition-all hover:border-foreground/20 hover:bg-secondary/80 hover:text-foreground disabled:opacity-40 sm:px-4"
           disabled={isSubmitting}
-          onClick={() =>
-            skipMutation.mutate({
-              photoAId: left.sessionPhotoId,
-              photoBId: right.sessionPhotoId,
-            })
-          }
+          onClick={() => decide(pair, "skip")}
           type="button"
         >
           {t("cullSkip")} (Space)
         </button>
         <button
           className="shrink-0 whitespace-nowrap rounded-[6px] border border-border bg-secondary px-3 py-1.5 text-[12px] text-muted-foreground transition-all hover:border-foreground/20 hover:bg-secondary/80 hover:text-foreground disabled:opacity-40 sm:px-4"
-          disabled={isSubmitting}
-          onClick={() =>
-            submitMutation.mutate({
-              winnerId: left.sessionPhotoId,
-              loserId: right.sessionPhotoId,
-              isDraw: true,
-            })
-          }
+          disabled={isSubmitting || !pairVisible}
+          onClick={() => decide(pair, "draw")}
           type="button"
         >
           {t("cullDraw")} (D)
         </button>
-        {lastReason && (
+        <span
+          aria-live="polite"
+          className="shrink-0 whitespace-nowrap text-foreground text-xs"
+        >
+          {feedback && <span key={feedback.token}>{t(feedback.key)}</span>}
+        </span>
+        {reasonKey && (
           <span className="ml-auto min-w-0 truncate whitespace-nowrap text-[10px] text-white/30">
-            {t("cullNextPairReason")}: {lastReason}
+            {t(reasonKey)}
           </span>
         )}
       </div>
@@ -1173,7 +1168,11 @@ export function CullDuel({
               <button
                 className="rounded-[6px] bg-primary px-4 py-2 text-[12px] text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
                 disabled={isSubmitting}
-                onClick={() => completeMutation.mutate()}
+                onClick={() => {
+                  if (acquireRound()) {
+                    completeMutation.mutate(false);
+                  }
+                }}
                 type="button"
               >
                 {t("cullFinishAndViewResults")}
@@ -1183,74 +1182,80 @@ export function CullDuel({
         </Dialog>
       )}
 
-      {/* Keyboard shortcuts — glass overlay */}
-      {shortcutsOpen && (
-        <button
-          aria-label={t("close")}
-          className="absolute inset-0 z-50 flex items-center justify-center overflow-hidden bg-black/20 p-2"
-          data-press-feedback="static"
-          onClick={(event) => {
-            if (event.target !== event.currentTarget) {
-              return;
+      {/* Keyboard shortcuts */}
+      <Dialog onOpenChange={setShortcutsOpen} open={shortcutsOpen}>
+        <DialogContent
+          aria-describedby={undefined}
+          className="max-h-[calc(100dvh-1rem)] w-[calc(100dvw-1rem)] overflow-y-auto"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const target = helpReturnFocus.current;
+            if (target?.isConnected && !target.matches(":disabled")) {
+              target.focus();
+            } else {
+              helpButton.current?.focus();
             }
-            setShortcutsOpen(false);
-            shortcutsOpenRef.current = false;
           }}
-          type="button"
+          onKeyDown={(event) => {
+            if (event.key === "?" && !event.repeat) {
+              event.preventDefault();
+              setShortcutsOpen(false);
+            }
+          }}
         >
-          <div className="pointer-events-auto max-h-full max-w-full overflow-auto rounded-[12px] border border-white/[0.08] bg-black/60 px-4 py-3 shadow-[0_16px_48px_-12px_rgba(0,0,0,0.6)] backdrop-blur-xl sm:px-6 sm:py-4">
-            <h3 className="mb-3 text-center font-medium text-[13px] text-white/80">
-              {t("cullShortcuts")}
-            </h3>
-            <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[12px]">
-              <kbd className="rounded-[4px] border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] text-white/70">
-                ←
-              </kbd>
-              <span className="text-white/60">{t("cullPickLeft")}</span>
-              <kbd className="rounded-[4px] border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] text-white/70">
-                →
-              </kbd>
-              <span className="text-white/60">{t("cullPickRight")}</span>
-              <kbd className="rounded-[4px] border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] text-white/70">
-                Space
-              </kbd>
-              <span className="text-white/60">{t("cullSkip")}</span>
-              <kbd className="rounded-[4px] border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] text-white/70">
-                D
-              </kbd>
-              <span className="text-white/60">{t("cullDraw")}</span>
-              <kbd className="rounded-[4px] border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] text-white/70">
-                Ctrl+Z
-              </kbd>
-              <span className="text-white/60">{t("cullUndo")}</span>
-              <kbd className="rounded-[4px] border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] text-white/70">
-                +
-              </kbd>
-              <span className="text-white/60">{t("cullZoomIn")}</span>
-              <kbd className="rounded-[4px] border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] text-white/70">
-                -
-              </kbd>
-              <span className="text-white/60">{t("cullZoomOut")}</span>
-              <kbd className="rounded-[4px] border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] text-white/70">
-                0
-              </kbd>
-              <span className="text-white/60">{t("cullZoomFit")}</span>
-              <kbd className="rounded-[4px] border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] text-white/70">
-                Scroll
-              </kbd>
-              <span className="text-white/60">{t("cullZoomScroll")}</span>
-              <kbd className="rounded-[4px] border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] text-white/70">
-                DblClick
-              </kbd>
-              <span className="text-white/60">{t("cullZoomToggle")}</span>
-              <kbd className="rounded-[4px] border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] text-white/70">
-                ?
-              </kbd>
-              <span className="text-white/60">{t("cullShortcuts")}</span>
-            </div>
+          <DialogHeader>
+            <DialogTitle>{t("cullShortcuts")}</DialogTitle>
+          </DialogHeader>
+          <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[12px]">
+            <kbd className="rounded-[4px] border border-border bg-muted px-2 py-0.5 text-[11px] text-foreground">
+              ←
+            </kbd>
+            <span className="text-muted-foreground">{t("cullPickLeft")}</span>
+            <kbd className="rounded-[4px] border border-border bg-muted px-2 py-0.5 text-[11px] text-foreground">
+              →
+            </kbd>
+            <span className="text-muted-foreground">{t("cullPickRight")}</span>
+            <kbd className="rounded-[4px] border border-border bg-muted px-2 py-0.5 text-[11px] text-foreground">
+              Space
+            </kbd>
+            <span className="text-muted-foreground">{t("cullSkip")}</span>
+            <kbd className="rounded-[4px] border border-border bg-muted px-2 py-0.5 text-[11px] text-foreground">
+              D
+            </kbd>
+            <span className="text-muted-foreground">{t("cullDraw")}</span>
+            <kbd className="rounded-[4px] border border-border bg-muted px-2 py-0.5 text-[11px] text-foreground">
+              Ctrl+Z
+            </kbd>
+            <span className="text-muted-foreground">{t("cullUndo")}</span>
+            <kbd className="rounded-[4px] border border-border bg-muted px-2 py-0.5 text-[11px] text-foreground">
+              +
+            </kbd>
+            <span className="text-muted-foreground">{t("cullZoomIn")}</span>
+            <kbd className="rounded-[4px] border border-border bg-muted px-2 py-0.5 text-[11px] text-foreground">
+              -
+            </kbd>
+            <span className="text-muted-foreground">{t("cullZoomOut")}</span>
+            <kbd className="rounded-[4px] border border-border bg-muted px-2 py-0.5 text-[11px] text-foreground">
+              0
+            </kbd>
+            <span className="text-muted-foreground">{t("cullZoomFit")}</span>
+            <kbd className="rounded-[4px] border border-border bg-muted px-2 py-0.5 text-[11px] text-foreground">
+              Scroll
+            </kbd>
+            <span className="text-muted-foreground">{t("cullZoomScroll")}</span>
+            <kbd className="rounded-[4px] border border-border bg-muted px-2 py-0.5 text-[11px] text-foreground">
+              DblClick
+            </kbd>
+            <span className="text-muted-foreground">
+              {t("cullCompareActualPixels")}
+            </span>
+            <kbd className="rounded-[4px] border border-border bg-muted px-2 py-0.5 text-[11px] text-foreground">
+              ?
+            </kbd>
+            <span className="text-muted-foreground">{t("cullShortcuts")}</span>
           </div>
-        </button>
-      )}
+        </DialogContent>
+      </Dialog>
 
       {/* Fatigue reminder */}
       {fatigueOpen && (

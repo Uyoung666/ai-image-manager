@@ -135,6 +135,7 @@ export const photos = sqliteTable(
       .notNull()
       .default(false),
     faceProcessingError: text("face_processing_error"),
+    cullFavoriteOwner: integer("cull_favorite_owner"),
     isFavorite: integer("is_favorite", { mode: "boolean" })
       .notNull()
       .default(false),

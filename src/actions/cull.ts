@@ -19,6 +19,9 @@ export const cullActions = {
     ipc.client.cull.getPhotoMedia(input),
   getPhotoExif: (input: Parameters<typeof ipc.client.cull.getPhotoExif>[0]) =>
     ipc.client.cull.getPhotoExif(input),
+  countCullSourcePhotos: (
+    input: Parameters<typeof ipc.client.cull.countCullSourcePhotos>[0]
+  ) => ipc.client.cull.countCullSourcePhotos(input),
   createSession: (input: Parameters<typeof ipc.client.cull.createSession>[0]) =>
     ipc.client.cull.createSession(input),
   startProjectSession: (
@@ -49,7 +52,11 @@ export const cullActions = {
       ipc.client.cull.submitComparison(input)
     ),
   recordSkip: (input: Parameters<typeof ipc.client.cull.recordSkip>[0]) =>
-    trackCullWrite(input.sessionId, () => ipc.client.cull.recordSkip(input)),
+    trackCullWrite(
+      input.sessionId,
+      () => ipc.client.cull.recordSkip(input),
+      (result) => result.success
+    ),
   updatePhotoStatus: (
     input: Parameters<typeof ipc.client.cull.updatePhotoStatus>[0]
   ) =>
@@ -67,6 +74,14 @@ export const cullActions = {
   ) =>
     trackCullWrite(input.sessionId, () =>
       ipc.client.cull.skipSimilarPhotos(input)
+    ),
+  undoLastDuelDecision: (
+    input: Parameters<typeof ipc.client.cull.undoLastDuelDecision>[0]
+  ) =>
+    trackCullWrite(
+      input.sessionId,
+      () => ipc.client.cull.undoLastDuelDecision(input),
+      (result) => result.success
     ),
   undoLastAction: (
     input: Parameters<typeof ipc.client.cull.undoLastAction>[0]

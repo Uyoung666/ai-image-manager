@@ -42,3 +42,18 @@ it("waits for IPC acknowledgement and keeps a failed concurrent write visible", 
   });
   await waitFor(() => expect(result.current).toBe("saved"));
 });
+
+it("reports a refused IPC acknowledgement as a failed save", async () => {
+  const { result } = renderHook(() => useCullSaveStatus([1]));
+  const response = { success: false };
+  await act(async () => {
+    await expect(
+      trackCullWrite(
+        1,
+        async () => response,
+        (value) => value.success
+      )
+    ).resolves.toBe(response);
+  });
+  expect(result.current).toBe("error");
+});

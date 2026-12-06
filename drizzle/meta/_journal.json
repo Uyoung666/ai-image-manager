@@ -498,6 +498,13 @@
       "when": 1795481127604,
       "tag": "0070_shooting_project_output_sidecars",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1796432541813,
+      "tag": "0071_cull_favorite_owner",
+      "breakpoints": true
     }
   ]
 }

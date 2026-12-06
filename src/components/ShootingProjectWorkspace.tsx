@@ -47,6 +47,7 @@ import type { Session, SessionSummary } from "@/routes/cull.$sessionId";
 import type { ProjectCullScope } from "@/types/cull";
 import type { ShootingProjectWorkspaceData } from "@/types/shooting-project";
 import { cullReturnOptions } from "@/utils/cull-navigation";
+import { isCullPhoto } from "@/utils/cull-photo-format";
 import { ShootingProjectManagement } from "./ShootingProjectManagement";
 import {
   ShootingProjectOutputDialog,
@@ -244,16 +245,22 @@ export function ShootingProjectProgress({
 }
 
 type ProjectView = "curate" | "duel" | "result";
+type PkScopeChoice = "all" | "kept" | "selected";
+interface PkDialog {
+  choice: PkScopeChoice;
+  selectedIds: string[];
+}
 
 function readProjectView(
   projectId: string,
-  workflow: "curate" | "duel" | "hybrid",
-  hasDuel: boolean
+  workflow: "curate" | "duel" | "hybrid"
 ): ProjectView {
-  const fallback = workflow === "duel" && hasDuel ? "duel" : "curate";
+  const fallback = workflow === "duel" ? "duel" : "curate";
   try {
     const value = localStorage.getItem(`cull.project.view.${projectId}`);
-    return value === "duel" || value === "result" || value === "curate"
+    return value === "duel" ||
+      value === "result" ||
+      (value === "curate" && workflow !== "duel")
       ? value
       : fallback;
   } catch {
@@ -281,7 +288,7 @@ export function ShootingProjectWorkspace({ projectId }: { projectId: string }) {
   const outputs = useShootingProjectOutputs(projectId);
   const [relinkOpen, setRelinkOpen] = useState(false);
   const [copyIds, setCopyIds] = useState<string[] | undefined | null>(null);
-  const [pkScope, setPkScope] = useState<ProjectCullScope | null>(null);
+  const [pkDialog, setPkDialog] = useState<PkDialog | null>(null);
   const [pkMode, setPkMode] = useState<"quick" | "standard" | "fine">(
     "standard"
   );
@@ -300,10 +307,42 @@ export function ShootingProjectWorkspace({ projectId }: { projectId: string }) {
     setPkMode(data?.project.pkMode ?? "standard");
   }, [data?.project.pkMode]);
   const projectReady = Boolean(data);
-  const initialDuelPossible =
-    (data?.photos.length ?? 0) >= 2 ||
-    data?.scan.status === "running" ||
-    data?.scan.status === "pending";
+  const pkPhotos =
+    data?.photos.filter((photo) => isCullPhoto(photo.filename)) ?? [];
+  const keptIds = pkPhotos
+    .filter((photo) => photo.status === "kept")
+    .map((photo) => photo.id);
+  const selectedIds = pkDialog?.selectedIds ?? [];
+  const pkPhotoIds = new Set(pkPhotos.map((photo) => photo.id));
+  const keptIdSet = new Set(keptIds);
+  const scanning =
+    data?.scan.status === "running" || data?.scan.status === "pending";
+  const invalidSelection =
+    pkDialog?.choice === "selected" &&
+    selectedIds.some(
+      (id) =>
+        !pkPhotoIds.has(id) || (workflow === "hybrid" && !keptIdSet.has(id))
+    );
+  const pkCount = {
+    selected: selectedIds.length,
+    kept: keptIds.length,
+    all: pkPhotos.length,
+  }[pkDialog?.choice ?? "all"];
+  let pkProblem: string | null = null;
+  if (invalidSelection) {
+    pkProblem =
+      workflow === "hybrid"
+        ? "cullProject.pkSelectionMustBeKept"
+        : "cullProject.pkSelectionUnavailable";
+  } else if (pkCount < 2 && !(pkDialog?.choice === "all" && scanning)) {
+    pkProblem = "cullProject.pkNeedTwo";
+  }
+  const initialDuelPossible = pkPhotos.length >= 2 || scanning;
+  let newRoundHint = "cullProject.startPkHint";
+  if (!initialDuelPossible) {
+    newRoundHint =
+      pkPhotos.length === 0 ? "cullNoEligiblePhotos" : "cullProject.pkNeedTwo";
+  }
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retry reruns failed session initialization.
   useEffect(() => {
     if (!projectReady) {
@@ -353,7 +392,7 @@ export function ShootingProjectWorkspace({ projectId }: { projectId: string }) {
       } catch {
         setResultRoundId(null);
       }
-      setView(readProjectView(projectId, workflow, duels.length > 0));
+      setView(readProjectView(projectId, workflow));
     }
     initialize().catch(() => {
       if (active) {
@@ -441,17 +480,10 @@ export function ShootingProjectWorkspace({ projectId }: { projectId: string }) {
     setView("result");
   }
   function openNewRound() {
-    setPkScope(
-      workflow === "hybrid"
-        ? {
-            kind: "selected",
-            photoIds:
-              data?.photos
-                .filter((photo) => photo.status === "kept")
-                .map((photo) => photo.id) ?? [],
-          }
-        : { kind: "all" }
-    );
+    setPkDialog({
+      choice: workflow === "hybrid" ? "kept" : "all",
+      selectedIds: [],
+    });
   }
   const onMutation = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ["cull", "summary"] });
@@ -473,7 +505,7 @@ export function ShootingProjectWorkspace({ projectId }: { projectId: string }) {
       });
       setDuelId(round.id);
       setRounds((previous) => [round, ...previous]);
-      setPkScope(null);
+      setPkDialog(null);
       setView("duel");
     } catch {
       toast.error(t("cullActionFailed"));
@@ -483,8 +515,15 @@ export function ShootingProjectWorkspace({ projectId }: { projectId: string }) {
   }
 
   async function startPk() {
-    if (pkScope) {
-      await beginPk(pkScope);
+    if (pkDialog && !pkProblem) {
+      await beginPk(
+        pkDialog.choice === "all"
+          ? { kind: "all" }
+          : {
+              kind: "selected",
+              photoIds: pkDialog.choice === "selected" ? selectedIds : keptIds,
+            }
+      );
     }
   }
 
@@ -497,7 +536,9 @@ export function ShootingProjectWorkspace({ projectId }: { projectId: string }) {
       const current = await shootingProjectActions.workspace(projectId);
       workspace.accept(current);
       const kept = current.photos
-        .filter((photo) => photo.status === "kept")
+        .filter(
+          (photo) => photo.status === "kept" && isCullPhoto(photo.filename)
+        )
         .map((photo) => photo.id);
       if (kept.length < 2) {
         openResults();
@@ -511,6 +552,9 @@ export function ShootingProjectWorkspace({ projectId }: { projectId: string }) {
   }
 
   async function openCurate() {
+    if (workflow === "duel") {
+      return;
+    }
     if (curateId) {
       try {
         await cullActions.resumeSession({ sessionId: curateId });
@@ -527,7 +571,7 @@ export function ShootingProjectWorkspace({ projectId }: { projectId: string }) {
     id: projectId,
     rankingSessionId: resultQuery.data?.rankingSessionId ?? resultRoundId,
     onStartPk: (photoIds: string[]) =>
-      setPkScope({ kind: "selected", photoIds }),
+      setPkDialog({ choice: "selected", selectedIds: [...new Set(photoIds)] }),
     onCopy: (photoIds?: string[]) => setCopyIds(photoIds),
   };
 
@@ -569,10 +613,14 @@ export function ShootingProjectWorkspace({ projectId }: { projectId: string }) {
                   className="text-muted-foreground text-xs"
                   data-testid="shooting-save-status"
                 >
-                  {t("shootingProject.counts", {
-                    count: data.photos.length,
-                    kept: data.counts.kept,
-                  })}{" "}
+                  {view === "duel"
+                    ? t("cullPhotoCount", {
+                        count: session?.totalPhotos ?? data.photos.length,
+                      })
+                    : t("shootingProject.counts", {
+                        count: data.photos.length,
+                        kept: data.counts.kept,
+                      })}{" "}
                   ·{" "}
                   {t(
                     {
@@ -666,15 +714,17 @@ export function ShootingProjectWorkspace({ projectId }: { projectId: string }) {
           className="flex w-full min-w-0 max-w-full shrink-0 items-center gap-1 overflow-x-auto border-border border-b px-3 py-1.5"
           data-surface="immersive-chrome"
         >
-          <Button
-            aria-pressed={view === "curate"}
-            data-testid="shooting-tab-curate"
-            onClick={openCurate}
-            variant={view === "curate" ? "secondary" : "ghost"}
-          >
-            <Eye className="h-4 w-4" />
-            {t("cullProject.curateTab")}
-          </Button>
+          {workflow !== "duel" && (
+            <Button
+              aria-pressed={view === "curate"}
+              data-testid="shooting-tab-curate"
+              onClick={openCurate}
+              variant={view === "curate" ? "secondary" : "ghost"}
+            >
+              <Eye className="h-4 w-4" />
+              {t("cullProject.curateTab")}
+            </Button>
+          )}
           <IconMotionTrigger asChild>
             <Button
               aria-pressed={view === "duel"}
@@ -845,7 +895,7 @@ export function ShootingProjectWorkspace({ projectId }: { projectId: string }) {
               key={session.id}
               onCompleted={finishReview}
               onMutationSuccess={onMutation}
-              onReview={openCurate}
+              onReview={workflow === "duel" ? undefined : openCurate}
               onSourceDetails={() => setSourceOpen(true)}
               quietSelectionFeedback
               session={session}
@@ -865,8 +915,9 @@ export function ShootingProjectWorkspace({ projectId }: { projectId: string }) {
                 openResults(session.id);
               }}
               onMutationSuccess={onMutation}
-              onReview={openCurate}
+              onReview={workflow === "duel" ? undefined : openCurate}
               onSourceDetails={() => setSourceOpen(true)}
+              onViewResults={() => openResults(session.id)}
               session={session}
             />
           )}
@@ -874,15 +925,41 @@ export function ShootingProjectWorkspace({ projectId }: { projectId: string }) {
             <div className="flex h-full min-h-0 flex-col items-center justify-center gap-3 overflow-y-auto p-4 text-center">
               <p className="text-sm">
                 {t(
-                  duelId === null
-                    ? "cullProject.startPkHint"
-                    : "cullProject.roundComplete"
+                  duelId === null ? newRoundHint : "cullProject.roundComplete"
                 )}
               </p>
               <div className="flex flex-wrap justify-center gap-2">
-                <Button onClick={openNewRound}>
+                <Button
+                  disabled={!initialDuelPossible && workflow === "duel"}
+                  onClick={openNewRound}
+                >
                   {t("cullProject.newRound")}
                 </Button>
+                {duelId === null && (
+                  <>
+                    <Button
+                      disabled={scanning || workspace.saveStatus === "saving"}
+                      onClick={() =>
+                        workspace.run(() =>
+                          shootingProjectActions.prepare({
+                            projectId,
+                            checkNew: true,
+                            retryPreviews: true,
+                          })
+                        )
+                      }
+                      variant="outline"
+                    >
+                      {t("shootingProject.checkNew")}
+                    </Button>
+                    <Button
+                      onClick={() => setSourceOpen(true)}
+                      variant="outline"
+                    >
+                      {t("shootingProject.sourceDetails")}
+                    </Button>
+                  </>
+                )}
                 <Button onClick={() => openResults(duelId)} variant="outline">
                   {t("cullProject.viewResults")}
                 </Button>
@@ -897,6 +974,23 @@ export function ShootingProjectWorkspace({ projectId }: { projectId: string }) {
               canApplyRanking={!resultQuery.data.projectScopeOpen}
               initialStatusFilter={resultRoundId === null ? "kept" : "all"}
               key={`${resultQuery.data.id}:${resultQuery.data.rankingSessionId ?? "round"}`}
+              onDuelResumed={async (id) => {
+                await Promise.all([
+                  queryClient.refetchQueries({
+                    queryKey: ["cull", "summary", id],
+                  }),
+                  queryClient.resetQueries({ queryKey: ["cull", "pair", id] }),
+                ]);
+                setRounds((previous) =>
+                  previous.map((round) =>
+                    round.id === id
+                      ? { ...round, status: "active", completedAt: null }
+                      : round
+                  )
+                );
+                setDuelId(id);
+                setView("duel");
+              }}
               onRankingApplied={() => {
                 if (resultRoundId !== null) {
                   setDuelId(resultRoundId);
@@ -972,91 +1066,81 @@ export function ShootingProjectWorkspace({ projectId }: { projectId: string }) {
           />
         )}
         <Dialog
-          onOpenChange={(open) => !(open || starting) && setPkScope(null)}
-          open={pkScope !== null}
+          onOpenChange={(open) => !(open || starting) && setPkDialog(null)}
+          open={pkDialog !== null}
         >
-          <DialogContent>
+          <DialogContent className="max-h-[calc(100dvh-1rem)] overflow-y-auto">
             <DialogHeader>
-              <DialogTitle>{t("cullModeDuel")}</DialogTitle>
-              <DialogDescription>
-                {t(
-                  pkScope?.kind === "selected"
-                    ? "cullProject.pkSelected"
-                    : "cullProject.pkAll",
-                  {
-                    count:
-                      pkScope?.kind === "selected"
-                        ? pkScope.photoIds.length
-                        : (data?.photos.length ?? 0),
-                  }
-                )}
+              <DialogTitle>{t("cullProject.newRound")}</DialogTitle>
+              <DialogDescription className="sr-only">
+                {t("cullProject.pkSetupDescription")}
               </DialogDescription>
             </DialogHeader>
-            <FilterDropdown
-              ariaLabel={t("cullProject.resultScope")}
-              onChange={(value) =>
-                setPkScope(
-                  value === "all"
-                    ? { kind: "all" }
-                    : {
-                        kind: "selected",
-                        photoIds:
-                          data?.photos
-                            .filter((photo) => photo.status === "kept")
-                            .map((photo) => photo.id) ?? [],
-                      }
-                )
-              }
-              options={[
-                ...(workflow === "hybrid"
-                  ? []
-                  : [{ value: "all", label: t("cullProject.allPhotos") }]),
-                {
-                  value: "selected",
-                  label: t(
-                    pkScope?.kind === "selected"
-                      ? "cullProject.pkSelected"
-                      : "cullProject.pkKept",
-                    {
-                      count:
-                        pkScope?.kind === "selected"
-                          ? pkScope.photoIds.length
-                          : 0,
-                    }
-                  ),
-                },
-              ]}
-              placeholder={t("cullProject.resultScope")}
-              value={pkScope?.kind === "all" ? "all" : "selected"}
-            />
-            <FilterDropdown
-              ariaLabel={t("cullPkModeLabel")}
-              onChange={(value) => setPkMode(value as typeof pkMode)}
-              options={[
-                { value: "quick", label: t("cullPkModeQuick") },
-                { value: "standard", label: t("cullPkModeStandard") },
-                { value: "fine", label: t("cullPkModeFine") },
-              ]}
-              placeholder={t("cullPkModeLabel")}
-              value={pkMode}
-            />
+            <div className="grid gap-1">
+              <span className="text-sm">{t("cullProject.pkScopeLabel")}</span>
+              <FilterDropdown
+                ariaLabel={t("cullProject.pkScopeLabel")}
+                onChange={(value) =>
+                  setPkDialog(
+                    (current) =>
+                      current && { ...current, choice: value as PkScopeChoice }
+                  )
+                }
+                options={[
+                  ...(workflow === "hybrid"
+                    ? []
+                    : [{ value: "all", label: t("cullProject.allPhotos") }]),
+                  {
+                    value: "kept",
+                    label: t("cullProject.pkKeptScope", {
+                      count: keptIds.length,
+                    }),
+                  },
+                  ...(selectedIds.length
+                    ? [
+                        {
+                          value: "selected",
+                          label: t("cullProject.pkSelectedScope", {
+                            count: selectedIds.length,
+                          }),
+                        },
+                      ]
+                    : []),
+                ]}
+                placeholder={t("cullProject.pkScopeLabel")}
+                value={pkDialog?.choice ?? ""}
+              />
+            </div>
+            <div className="grid gap-1">
+              <span className="text-sm">{t("cullPkModeLabel")}</span>
+              <FilterDropdown
+                ariaLabel={t("cullPkModeLabel")}
+                onChange={(value) => setPkMode(value as typeof pkMode)}
+                options={[
+                  { value: "quick", label: t("cullPkModeQuick") },
+                  { value: "standard", label: t("cullPkModeStandard") },
+                  { value: "fine", label: t("cullPkModeFine") },
+                ]}
+                placeholder={t("cullPkModeLabel")}
+                value={pkMode}
+              />
+            </div>
+            {pkProblem && (
+              <p className="text-muted-foreground text-sm" role="status">
+                {t(pkProblem)}
+              </p>
+            )}
             <DialogFooter>
               <Button
                 disabled={starting}
-                onClick={() => setPkScope(null)}
+                onClick={() => setPkDialog(null)}
                 variant="outline"
               >
                 {t("cancel")}
               </Button>
               <Button
                 data-testid="shooting-pk-start"
-                disabled={
-                  starting ||
-                  (pkScope?.kind === "selected"
-                    ? pkScope.photoIds.length < 2
-                    : data?.scan.status === "completed" &&
-                      data.photos.length < 2)
-                }
+                disabled={starting || Boolean(pkProblem)}
                 onClick={startPk}
               >
                 {t("cullStart")}

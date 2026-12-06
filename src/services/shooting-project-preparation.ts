@@ -5,6 +5,7 @@ import { and, eq } from "drizzle-orm";
 import sharp from "sharp";
 import { getDatabase } from "@/db";
 import { shootingProjectPhotos, shootingProjects } from "@/db/schema";
+import { isCullPhoto } from "@/utils/cull-photo-format";
 import { PrioritySemaphore } from "@/utils/priority-semaphore";
 import { resolveHeifInput } from "./heif-input";
 import {
@@ -478,6 +479,7 @@ async function discoverDirectory(context: ScanContext, directory: string) {
     if (
       !(
         entry.isFile() &&
+        isCullPhoto(file) &&
         SHOOTING_PROJECT_IMAGE_EXTENSIONS.has(path.extname(file).toLowerCase())
       )
     ) {

@@ -1,10 +1,12 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
   fireEvent,
-  render,
+  render as renderElement,
   screen,
   waitFor,
 } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CullListPage } from "@/routes/cull";
 import type { CullTaskSummary } from "@/types/cull";
@@ -95,6 +97,15 @@ const archived = {
   name: "Archived shoot",
   archivedAt: 4,
 };
+
+function render(ui: ReactElement) {
+  const client = new QueryClient();
+  return renderElement(ui, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+}
 
 beforeEach(() => {
   vi.clearAllMocks();

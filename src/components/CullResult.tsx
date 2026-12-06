@@ -25,6 +25,7 @@ import { photoListingActions } from "@/actions/photo-listing";
 import { photoOperationActions } from "@/actions/photo-operations";
 import { shootingProjectActions } from "@/actions/shooting-projects";
 import { AddToAlbumDialog } from "@/components/AddToAlbumDialog";
+import { CullFreeComparison } from "@/components/CullFreeComparison";
 import { ExportDialog } from "@/components/ExportDialog";
 import { FilterDropdown } from "@/components/filter-dropdown";
 import { Download } from "@/components/icons/download";
@@ -54,6 +55,7 @@ import {
   getCullProjectPreview,
   getCullThumbnail,
 } from "@/utils/cull-media";
+import { isCullPhoto } from "@/utils/cull-photo-format";
 
 interface PhotoInfo extends CullMediaPhoto {
   fileDate: number | null;
@@ -100,9 +102,15 @@ interface RankedItem {
   wins: number;
 }
 
+type SelectionModifiers = Pick<
+  React.MouseEvent,
+  "ctrlKey" | "metaKey" | "shiftKey"
+>;
+
 interface CullResultProps {
   canApplyRanking?: boolean;
   initialStatusFilter?: "all" | "kept";
+  onDuelResumed?: (id: number) => void | Promise<void>;
   onRankingApplied?: () => void;
   onUpdate?: () => void;
   project?: {
@@ -115,6 +123,7 @@ interface CullResultProps {
     id: number;
     name: string;
     mode: string;
+    canUndoDuelDecision?: boolean;
     items: RankedItem[];
   };
 }
@@ -140,7 +149,7 @@ const CullResultCard = memo(
     displayRank: number | null;
     isSelected: boolean;
     isDuel: boolean;
-    onSelect: (id: number, index: number, e: React.MouseEvent) => void;
+    onSelect: (id: number, index: number, e: SelectionModifiers) => void;
     onStatusChange: (
       id: number,
       status: "kept" | "rejected" | "pending"
@@ -189,12 +198,27 @@ const CullResultCard = memo(
 
           {/* Select checkbox (top-left, visible on hover or when selected) */}
           <div
-            className={`pointer-events-none absolute top-2 left-2 z-10 flex h-5 w-5 items-center justify-center rounded-[4px] border-2 transition-all ${
+            className={`absolute top-2 left-2 z-10 flex h-5 w-5 items-center justify-center rounded-[4px] border-2 transition-all focus-within:opacity-100 focus-within:ring-2 focus-within:ring-primary ${
               isSelected
                 ? "border-primary bg-primary text-primary-foreground"
                 : "border-white/50 bg-black/40 opacity-0 group-hover:opacity-100"
             }`}
           >
+            <input
+              aria-label={`${t("shortcutSelectPhoto")} · ${item.photo.filename}`}
+              checked={isSelected}
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              onChange={() =>
+                onSelect(item.id, index, {
+                  ctrlKey: true,
+                  metaKey: false,
+                  shiftKey: false,
+                })
+              }
+              onClick={(event) => event.stopPropagation()}
+              onDoubleClick={(event) => event.stopPropagation()}
+              type="checkbox"
+            />
             {isSelected && <CheckCircle2 className="h-3 w-3" />}
           </div>
 
@@ -336,7 +360,7 @@ const CullResultRow = memo(function CullResultRow({
   displayRank: number | null;
   isSelected: boolean;
   isDuel: boolean;
-  onSelect: (id: number, index: number, e: React.MouseEvent) => void;
+  onSelect: (id: number, index: number, e: SelectionModifiers) => void;
   onStatusChange: (id: number, status: "kept" | "rejected" | "pending") => void;
   onPreview: (index: number) => void;
   updating: Set<number>;
@@ -358,12 +382,27 @@ const CullResultRow = memo(function CullResultRow({
       onClick={(e) => onSelect(item.id, index, e)}
     >
       <div
-        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border-2 transition-colors ${
+        className={`relative flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border-2 transition-colors focus-within:ring-2 focus-within:ring-primary ${
           isSelected
             ? "border-primary bg-primary text-primary-foreground"
             : "border-muted-foreground/30"
         }`}
       >
+        <input
+          aria-label={`${t("shortcutSelectPhoto")} · ${item.photo.filename}`}
+          checked={isSelected}
+          className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+          onChange={() =>
+            onSelect(item.id, index, {
+              ctrlKey: true,
+              metaKey: false,
+              shiftKey: false,
+            })
+          }
+          onClick={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+          type="checkbox"
+        />
         {isSelected && <CheckCircle2 className="h-3.5 w-3.5" />}
       </div>
       {displayRank !== null && (
@@ -484,6 +523,7 @@ export function CullResult({
   initialStatusFilter = "all",
   canApplyRanking = true,
   onRankingApplied,
+  onDuelResumed,
 }: CullResultProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -495,6 +535,11 @@ export function CullResult({
 
   // Phase 4: Multi-select
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const statusWrite = useRef(false);
+  const [undoingDecision, setUndoingDecision] = useState(false);
+  const [comparisonIds, setComparisonIds] = useState<number[] | null>(null);
+  const compareTrigger = useRef<HTMLButtonElement>(null);
+  const resultRoot = useRef<HTMLDivElement>(null);
 
   // Phase 4: Top N
   const [topN, setTopN] = useState("");
@@ -631,10 +676,15 @@ export function CullResult({
     [rankedForTopN]
   );
 
-  const selectedIds = useMemo(
-    () => sorted.filter((i) => selected.has(i.id)).map((i) => i.photo.id),
-    [sorted, selected]
+  const visibleSelected = useMemo(
+    () => visibleItems.filter((item) => selected.has(item.id)),
+    [visibleItems, selected]
   );
+  const visibleSelectedCount = visibleSelected.length;
+  const comparisonSelection = visibleSelected.filter((item) =>
+    isCullPhoto(item.photo.filename)
+  );
+  const comparisonSelectionCount = comparisonSelection.length;
 
   const lightboxPhotos = useMemo(
     () => visibleItems.map((i) => i.photo),
@@ -717,7 +767,7 @@ export function CullResult({
 
   // Card click with Ctrl/Shift modifier support
   const handleCardSelect = useCallback(
-    (itemId: number, index: number, e: React.MouseEvent) => {
+    (itemId: number, index: number, e: SelectionModifiers) => {
       if (e.ctrlKey || e.metaKey) {
         // Ctrl/Cmd + click: toggle single item
         setSelected((prev) => {
@@ -845,18 +895,19 @@ export function CullResult({
   }, [marquee]);
 
   const toggleSelectAll = useCallback(() => {
-    const visibleSelectedCount = visibleItems.filter((item) =>
-      selected.has(item.id)
-    ).length;
     if (visibleSelectedCount === visibleItems.length) {
       setSelected(new Set());
     } else {
       setSelected(new Set(visibleItems.map((i) => i.id)));
     }
-  }, [visibleItems, selected]);
+  }, [visibleItems, visibleSelectedCount]);
 
   const handleStatusChange = useCallback(
     async (itemId: number, status: "kept" | "rejected" | "pending") => {
+      if (statusWrite.current) {
+        return false;
+      }
+      statusWrite.current = true;
       setUpdating((s) => new Set(s).add(itemId));
       try {
         await cullActions.updatePhotoStatus({
@@ -864,15 +915,39 @@ export function CullResult({
           photoId: itemId,
           status,
         });
+        if (statusFilter !== "all" && status !== statusFilter) {
+          if (
+            visibleSelectedCount <= 2 &&
+            document.activeElement === compareTrigger.current
+          ) {
+            resultRoot.current?.focus();
+          }
+          setSelected((current) => {
+            const next = new Set(current);
+            next.delete(itemId);
+            return next;
+          });
+        }
         queryClient.invalidateQueries({
           queryKey: ["photos"],
           refetchType: "active",
         });
         onUpdate?.();
+        return true;
       } catch (err) {
         console.error("[handleStatusChange] failed:", err);
+        if (
+          err instanceof Error &&
+          err.message.includes("CULL_CONTENT_REVIEW_REQUIRED")
+        ) {
+          toast.error(t("libraryReliability.cullNeedsReviewHint"));
+          onUpdate?.();
+          return false;
+        }
         toast.error(t("cullActionFailed"));
+        return false;
       } finally {
+        statusWrite.current = false;
         setUpdating((s) => {
           const n = new Set(s);
           n.delete(itemId);
@@ -880,7 +955,7 @@ export function CullResult({
         });
       }
     },
-    [session.id, onUpdate, queryClient, t]
+    [session.id, statusFilter, visibleSelectedCount, onUpdate, queryClient, t]
   );
 
   // Stable callback wrapper for CullResultCard — avoids stale closures when
@@ -899,10 +974,11 @@ export function CullResult({
 
   const handleBatchStatusChange = useCallback(
     async (status: "kept" | "rejected" | "pending") => {
-      const items = sorted.filter((i) => selected.has(i.id));
-      if (items.length === 0) {
+      const items = visibleSelected;
+      if (items.length === 0 || statusWrite.current) {
         return;
       }
+      statusWrite.current = true;
       setUpdating((s) => new Set([...s, ...items.map((i) => i.id)]));
       try {
         await cullActions.batchUpdatePhotoStatus({
@@ -918,15 +994,27 @@ export function CullResult({
         onUpdate?.();
       } catch (err) {
         console.error("[handleBatchStatusChange] failed:", err);
+        if (
+          err instanceof Error &&
+          err.message.includes("CULL_CONTENT_REVIEW_REQUIRED")
+        ) {
+          toast.error(t("libraryReliability.cullNeedsReviewHint"));
+          onUpdate?.();
+          return;
+        }
         toast.error(t("cullActionFailed"));
       } finally {
+        statusWrite.current = false;
         setUpdating(new Set());
       }
     },
-    [session.id, sorted, selected, onUpdate, queryClient, t]
+    [session.id, visibleSelected, onUpdate, queryClient, t]
   );
 
   const handleTopNApply = useCallback(async () => {
+    if (statusWrite.current) {
+      return;
+    }
     const n = Number.parseInt(topN, 10);
     if (Number.isNaN(n) || n < 1 || n > rankedForTopN.length) {
       return;
@@ -973,6 +1061,14 @@ export function CullResult({
       onUpdate?.();
     } catch (err) {
       console.error("[handleTopNApply] failed:", err);
+      if (
+        err instanceof Error &&
+        err.message.includes("CULL_CONTENT_REVIEW_REQUIRED")
+      ) {
+        toast.error(t("libraryReliability.cullNeedsReviewHint"));
+        onUpdate?.();
+        return;
+      }
       toast.error(t("cullActionFailed"));
     } finally {
       setUpdating(new Set());
@@ -1024,6 +1120,9 @@ export function CullResult({
   }, [rejected, session.id, t, onUpdate, queryClient]);
 
   const handleUndo = useCallback(async () => {
+    if (statusWrite.current) {
+      return;
+    }
     try {
       if (project) {
         await shootingProjectActions.undo(project.id);
@@ -1048,10 +1147,55 @@ export function CullResult({
     }
   }, [onUpdate, queryClient, session.id, t, project]);
 
+  const reviewChangedPhotos = async () => {
+    setReviewing(true);
+    try {
+      const changed = session.items
+        .filter((item) => item.photo.needsContentReview)
+        .map((item) => item.photo.id);
+      const records = await photoListingActions.byIds(changed);
+      const ready = records.filter(
+        (photo) =>
+          photo.sourceStatus === "available" && photo.refreshStatus === "ready"
+      );
+      if (ready.length < changed.length) {
+        toast.info(
+          t("libraryReliability.reviewUnavailable", {
+            count: changed.length - ready.length,
+          })
+        );
+      }
+      if (!ready.length) {
+        return;
+      }
+      const created = await cullActions.createSession({
+        name: t("libraryReliability.reviewName", {
+          name: session.name,
+        }).slice(0, 200),
+        mode: "curate",
+        photoIds: ready.map((photo) => photo.id),
+      });
+      if (created) {
+        navigate({
+          to: "/cull/$sessionId",
+          params: { sessionId: String(created.id) },
+        });
+      }
+    } catch {
+      toast.error(t("cullActionFailed"));
+    } finally {
+      setReviewing(false);
+    }
+  };
+
   // ── Render ──
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+    <div
+      className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden"
+      ref={resultRoot}
+      tabIndex={-1}
+    >
       {!project &&
         session.items.some((item) => item.photo.needsContentReview) && (
           <div className="flex flex-wrap items-center gap-2 border-border border-b p-3 text-xs">
@@ -1059,47 +1203,7 @@ export function CullResult({
             <button
               className="rounded border border-input px-2 py-1 text-primary"
               disabled={reviewing}
-              onClick={async () => {
-                setReviewing(true);
-                try {
-                  const changed = session.items
-                    .filter((item) => item.photo.needsContentReview)
-                    .map((item) => item.photo.id);
-                  const records = await photoListingActions.byIds(changed);
-                  const ready = records.filter(
-                    (photo) =>
-                      photo.sourceStatus === "available" &&
-                      photo.refreshStatus === "ready"
-                  );
-                  if (ready.length < changed.length) {
-                    toast.info(
-                      t("libraryReliability.reviewUnavailable", {
-                        count: changed.length - ready.length,
-                      })
-                    );
-                  }
-                  if (!ready.length) {
-                    return;
-                  }
-                  const created = await cullActions.createSession({
-                    name: t("libraryReliability.reviewName", {
-                      name: session.name,
-                    }).slice(0, 200),
-                    mode: "curate",
-                    photoIds: ready.map((photo) => photo.id),
-                  });
-                  if (created) {
-                    navigate({
-                      to: "/cull/$sessionId",
-                      params: { sessionId: String(created.id) },
-                    });
-                  }
-                } catch {
-                  toast.error(t("cullActionFailed"));
-                } finally {
-                  setReviewing(false);
-                }
-              }}
+              onClick={reviewChangedPhotos}
               type="button"
             >
               {t("libraryReliability.reviewAgain")}
@@ -1175,6 +1279,70 @@ export function CullResult({
             <Undo2 className="mr-1 inline h-3 w-3" />
             {t("cullUndo")}
           </button>
+          {session.canUndoDuelDecision && onDuelResumed && (
+            <button
+              className="shrink-0 rounded border px-2 py-1 text-xs"
+              disabled={undoingDecision || updating.size > 0}
+              onClick={async () => {
+                const id = project?.rankingSessionId ?? session.id;
+                setUndoingDecision(true);
+                try {
+                  const result = await cullActions.undoLastDuelDecision({
+                    sessionId: id,
+                  });
+                  if (!result.success) {
+                    toast.error(t("cullDuelUndoUnavailable"));
+                    onUpdate?.();
+                    return;
+                  }
+                  await onDuelResumed(id);
+                } catch {
+                  toast.error(t("cullActionFailed"));
+                } finally {
+                  setUndoingDecision(false);
+                }
+              }}
+              type="button"
+            >
+              {t("cullUndoDuelDecision")}
+            </button>
+          )}
+          {isDuel && (
+            <div className="flex shrink-0 flex-wrap items-center gap-1">
+              <button
+                aria-describedby={
+                  comparisonSelectionCount < 2
+                    ? "cull-compare-selection-hint"
+                    : undefined
+                }
+                className="rounded border border-primary/30 px-2 py-1 text-primary text-xs enabled:hover:bg-primary/10 disabled:opacity-50"
+                disabled={comparisonSelectionCount < 2 || updating.size > 0}
+                onClick={() =>
+                  setComparisonIds(comparisonSelection.map((item) => item.id))
+                }
+                ref={compareTrigger}
+                type="button"
+              >
+                {comparisonSelectionCount > 2
+                  ? t("cullFreeCompareCount", {
+                      count: comparisonSelectionCount,
+                    })
+                  : t("cullFreeCompare")}
+              </button>
+              {comparisonSelectionCount < 2 && (
+                <span
+                  className="text-muted-foreground text-xs"
+                  id="cull-compare-selection-hint"
+                >
+                  {t(
+                    comparisonSelectionCount === 0
+                      ? "cullCompareSelectTwo"
+                      : "cullCompareSelectOne"
+                  )}
+                </span>
+              )}
+            </div>
+          )}
           {/* Top N is meaningful only for Elo-ranked duel sessions. */}
           {isDuel && (
             <input
@@ -1254,7 +1422,8 @@ export function CullResult({
             onClick={toggleSelectAll}
             type="button"
           >
-            {selected.size > 0 && selected.size === visibleItems.length
+            {visibleSelectedCount > 0 &&
+            visibleSelectedCount === visibleItems.length
               ? t("cullDeselectAll")
               : t("cullSelectAll")}
           </button>
@@ -1275,13 +1444,14 @@ export function CullResult({
       </div>
 
       {/* Batch action bar (when items selected) */}
-      {selected.size > 0 && (
+      {visibleSelectedCount > 0 && (
         <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-border border-b bg-primary/[0.03] px-3 py-1.5 sm:px-6">
           <span className="shrink-0 text-[11px] text-muted-foreground">
-            {t("photosSelected", { count: selected.size })}
+            {t("photosSelected", { count: visibleSelectedCount })}
           </span>
           <button
             className="shrink-0 whitespace-nowrap rounded-[4px] bg-success/10 px-2 py-0.5 text-[10px] text-success transition-colors hover:bg-success/20"
+            disabled={updating.size > 0}
             onClick={() => handleBatchStatusChange("kept")}
             type="button"
           >
@@ -1291,6 +1461,7 @@ export function CullResult({
           <IconMotionTrigger asChild>
             <button
               className="shrink-0 whitespace-nowrap rounded-[4px] bg-destructive/10 px-2 py-0.5 text-[10px] text-destructive transition-colors hover:bg-destructive/20"
+              disabled={updating.size > 0}
               onClick={() => handleBatchStatusChange("rejected")}
               type="button"
             >
@@ -1300,6 +1471,7 @@ export function CullResult({
           </IconMotionTrigger>
           <button
             className="shrink-0 whitespace-nowrap rounded-[4px] bg-muted px-2 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground"
+            disabled={updating.size > 0}
             onClick={() => handleBatchStatusChange("pending")}
             type="button"
           >
@@ -1312,13 +1484,12 @@ export function CullResult({
               onClick={() => {
                 if (project) {
                   project.onCopy(
-                    sorted
-                      .filter((item) => selected.has(item.id))
+                    visibleSelected
                       .map((item) => item.photo.projectPhotoId ?? "")
                       .filter(Boolean)
                   );
                 } else {
-                  setExportIds(selectedIds);
+                  setExportIds(visibleSelected.map((item) => item.photo.id));
                   setExportOpen(true);
                 }
               }}
@@ -1331,15 +1502,14 @@ export function CullResult({
             </button>
           </IconMotionTrigger>
           {project ? (
-            <IconMotionTrigger asChild disabled={selected.size < 2}>
+            <IconMotionTrigger asChild disabled={comparisonSelectionCount < 2}>
               <button
                 className="shrink-0 rounded px-2 py-1 text-primary text-xs disabled:opacity-40"
                 data-testid="cull-start-selected-pk"
-                disabled={selected.size < 2}
+                disabled={comparisonSelectionCount < 2}
                 onClick={() =>
                   project.onStartPk(
-                    sorted
-                      .filter((item) => selected.has(item.id))
+                    comparisonSelection
                       .map((item) => item.photo.projectPhotoId ?? "")
                       .filter(Boolean)
                   )
@@ -1347,7 +1517,9 @@ export function CullResult({
                 type="button"
               >
                 <Swords className="mr-1 inline h-3 w-3" />
-                {t("cullProject.pkSelected", { count: selected.size })}
+                {t("cullProject.pkSelected", {
+                  count: comparisonSelectionCount,
+                })}
               </button>
             </IconMotionTrigger>
           ) : (
@@ -1355,7 +1527,7 @@ export function CullResult({
               <button
                 className="shrink-0 whitespace-nowrap rounded-[4px] px-2 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground"
                 onClick={() => {
-                  setAlbumIds(selectedIds);
+                  setAlbumIds(visibleSelected.map((item) => item.photo.id));
                   setAlbumOpen(true);
                 }}
                 type="button"
@@ -1568,6 +1740,23 @@ export function CullResult({
             </DialogFooter>
           </DialogContent>
         </Dialog>
+      )}
+
+      {comparisonIds && (
+        <CullFreeComparison
+          items={new Map(session.items.map((item) => [item.id, item]))}
+          onClose={() => setComparisonIds(null)}
+          onKeep={(id) => handleStatusChange(id, "kept")}
+          onRestoreFocus={() =>
+            (compareTrigger.current?.disabled
+              ? resultRoot.current
+              : (compareTrigger.current ?? resultRoot.current)
+            )?.focus()
+          }
+          onReviewChanged={project ? undefined : reviewChangedPhotos}
+          orderedIds={comparisonIds}
+          sessionId={session.id}
+        />
       )}
 
       {project ? (

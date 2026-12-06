@@ -1,0 +1,1 @@
+ALTER TABLE `photos` ADD `cull_favorite_owner` integer;

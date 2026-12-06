@@ -28,7 +28,7 @@ export function selectPhotoFields() {
   };
 }
 
-function loadLibraryPendingWithMetadata(sessionId: number) {
+function loadLibraryCandidates(sessionId: number, pendingOnly: boolean) {
   const db = getDatabase();
   return db
     .select({
@@ -57,7 +57,7 @@ function loadLibraryPendingWithMetadata(sessionId: number) {
     .where(
       and(
         eq(cullSessionPhotos.sessionId, sessionId),
-        eq(cullSessionPhotos.status, "pending"),
+        pendingOnly ? eq(cullSessionPhotos.status, "pending") : undefined,
         isNull(photos.deletedAt),
         eq(cullSessionPhotos.contentRevision, photos.contentRevision)
       )
@@ -66,9 +66,7 @@ function loadLibraryPendingWithMetadata(sessionId: number) {
     .all();
 }
 
-export type PendingRow = ReturnType<
-  typeof loadLibraryPendingWithMetadata
->[number] & {
+export type PendingRow = ReturnType<typeof loadLibraryCandidates>[number] & {
   projectId?: string;
   projectPhotoId?: string;
   previewWidth?: number | null;
@@ -106,7 +104,7 @@ export function projectRowWithMetadata(
 export function loadPendingWithMetadata(sessionId: number): PendingRow[] {
   const session = getProjectCullSession(sessionId);
   if (!session?.projectId) {
-    return loadLibraryPendingWithMetadata(sessionId);
+    return loadLibraryCandidates(sessionId, session?.mode !== "duel");
   }
   const rows = loadProjectWithMetadata(sessionId);
   return session.mode === "duel"

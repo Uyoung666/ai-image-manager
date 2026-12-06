@@ -45,8 +45,8 @@ vi.mock("@/hooks/use-shooting-project-workspace", () => ({
         pkMode: mocks.pkMode,
       },
       photos: [
-        { id: "a", status: "kept" },
-        { id: "b", status: "kept" },
+        { id: "a", filename: "a.jpg", status: "kept" },
+        { id: "b", filename: "b.jpg", status: "kept" },
       ],
       counts: { kept: 2 },
       previewBytes: 20,
@@ -176,8 +176,8 @@ beforeEach(() => {
   mocks.resumeSession.mockResolvedValue({ success: true });
   mocks.projectWorkspace.mockResolvedValue({
     photos: [
-      { id: "a", status: "kept" },
-      { id: "b", status: "kept" },
+      { id: "a", filename: "a.jpg", status: "kept" },
+      { id: "b", filename: "b.jpg", status: "kept" },
       { id: "trash", status: "rejected" },
     ],
   });

@@ -1683,7 +1683,6 @@ function PersonDetailPage() {
         sequenceGroup={pendingDeleteSequenceGroup}
       />
       <CullStartDialog
-        defaultName={`${t("cullTitle")} · ${cullPhotoIds.length} ${t("photos")}`}
         onClose={() => setCullPhotoIds([])}
         onCreated={(sessionId) => {
           setCullPhotoIds([]);

@@ -1,4 +1,4 @@
-import { os } from "@orpc/server";
+import { ORPCError, os } from "@orpc/server";
 import {
   and,
   asc,
@@ -161,7 +161,13 @@ function loadActivePhotoIds(ids: number[]): number[] {
       ...db
         .select({ id: photos.id })
         .from(photos)
-        .where(and(inArray(photos.id, chunk), isNull(photos.deletedAt)))
+        .where(
+          and(
+            inArray(photos.id, chunk),
+            isNull(photos.deletedAt),
+            cullPhotoFormat
+          )
+        )
         .all()
         .map((photo) => photo.id)
     );
@@ -169,44 +175,58 @@ function loadActivePhotoIds(ids: number[]): number[] {
   return result;
 }
 
+const cullPhotoFormat = sql`lower(${photos.filename}) NOT LIKE '%.gif'`;
+
 function syncKeptWithFavorites(): boolean {
   return getSetting("cull.syncKeptWithFavorites") !== "false";
 }
+
+const CullSourceSchema = CreateSessionSchema.pick({
+  photoIds: true,
+  folderId: true,
+});
+
+function loadCullSourceIds(input: z.output<typeof CullSourceSchema>) {
+  const db = getDatabase();
+  // If folderId is provided, load non-deleted photos from its entire subtree.
+  if (input.folderId && input.photoIds.length === 0) {
+    const folderHierarchy = db
+      .select({ id: folders.id, parentId: folders.parentId })
+      .from(folders)
+      .all();
+    const folderIds = getFolderSubtreeIds(folderHierarchy, input.folderId);
+    const folderPhotos = db
+      .select({ id: photos.id })
+      .from(photos)
+      .where(
+        and(
+          folderIds.length > 0
+            ? inArray(photos.folderId, folderIds)
+            : eq(photos.folderId, input.folderId),
+          isNull(photos.deletedAt),
+          cullPhotoFormat
+        )
+      )
+      .all();
+    return folderPhotos.map((p) => p.id);
+  }
+  return loadActivePhotoIds(uniqueIds(input.photoIds));
+}
+
+export const countCullSourcePhotos = os
+  .input(CullSourceSchema)
+  .handler(({ input }) => loadCullSourceIds(input).length);
 
 export const createSession = os
   .input(CreateSessionSchema)
   .handler(({ input }) => {
     const db = getDatabase();
-
-    let allPhotoIds = uniqueIds(input.photoIds);
-
-    // If folderId is provided, load non-deleted photos from its entire subtree.
-    if (input.folderId && allPhotoIds.length === 0) {
-      const folderHierarchy = db
-        .select({ id: folders.id, parentId: folders.parentId })
-        .from(folders)
-        .all();
-      const folderIds = getFolderSubtreeIds(folderHierarchy, input.folderId);
-      const folderPhotos = db
-        .select({ id: photos.id })
-        .from(photos)
-        .where(
-          and(
-            folderIds.length > 0
-              ? inArray(photos.folderId, folderIds)
-              : eq(photos.folderId, input.folderId),
-            isNull(photos.deletedAt)
-          )
-        )
-        .all();
-      allPhotoIds = folderPhotos.map((p) => p.id);
-    } else if (allPhotoIds.length > 0) {
-      // Exclude soft-deleted photos from explicit photoIds
-      allPhotoIds = loadActivePhotoIds(allPhotoIds);
+    const allPhotoIds = loadCullSourceIds(input);
+    if (allPhotoIds.length === 0) {
+      throw new ORPCError("BAD_REQUEST", { message: "cullNoEligiblePhotos" });
     }
-
     if (allPhotoIds.length < (input.mode === "curate" ? 1 : 2)) {
-      throw new Error("至少需要 2 张照片才能创建选片会话");
+      throw new ORPCError("BAD_REQUEST", { message: "cullProject.pkNeedTwo" });
     }
 
     const sessionId = db.transaction(() => {
@@ -317,7 +337,7 @@ export const recordSkip = os.input(RecordSkipSchema).handler(({ input }) => {
     .where(eq(cullSessions.id, input.sessionId))
     .get();
   if (session?.status === "completed") {
-    return { success: false, reason: "选片会话已结束" };
+    return { success: false, reason: "CULL_SESSION_COMPLETED" };
   }
   const pairRows = db
     .select({ id: cullSessionPhotos.id })
@@ -398,6 +418,67 @@ export const archiveSession = os
   )
   .handler(({ input }) => archiveCullSession(input));
 
+function latestDuelDecision(sessionId: number, requireLastAction = false) {
+  const log = getDatabase()
+    .select()
+    .from(cullActionLogs)
+    .where(
+      and(
+        eq(cullActionLogs.sessionId, sessionId),
+        requireLastAction
+          ? undefined
+          : inArray(cullActionLogs.action, ["compare", "draw"])
+      )
+    )
+    .orderBy(desc(cullActionLogs.id))
+    .get();
+  return log && (log.action === "compare" || log.action === "draw")
+    ? log
+    : undefined;
+}
+
+function canUndoCompletedDecision(
+  session: typeof cullSessions.$inferSelect,
+  log = session.mode === "duel" &&
+  session.status === "completed" &&
+  session.archivedAt == null
+    ? latestDuelDecision(session.id)
+    : undefined
+) {
+  if (
+    !log ||
+    session.mode !== "duel" ||
+    session.status !== "completed" ||
+    session.completedAt == null ||
+    session.archivedAt != null
+  ) {
+    return false;
+  }
+  try {
+    const payload = JSON.parse(log.payload);
+    if (payload.naturalCompletionAt !== session.completedAt) {
+      return false;
+    }
+    return (
+      !session.projectId ||
+      Boolean(
+        getDatabase()
+          .select({ id: shootingProjects.id })
+          .from(shootingProjects)
+          .where(
+            and(
+              eq(shootingProjects.id, session.projectId),
+              isNull(shootingProjects.archivedAt)
+            )
+          )
+          .get()
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
 export const getSession = os.input(SessionIdSchema).handler(({ input }) => {
   const db = getDatabase();
   const session = db
@@ -458,7 +539,12 @@ export const getSession = os.input(SessionIdSchema).handler(({ input }) => {
     )
     .get();
 
-  return { ...session, totalPhotos: actualCount?.count ?? 0, items };
+  return {
+    ...session,
+    canUndoDuelDecision: canUndoCompletedDecision(session),
+    totalPhotos: actualCount?.count ?? 0,
+    items,
+  };
 });
 
 export const getProjectResults = os
@@ -477,6 +563,9 @@ export const getProjectResults = os
       ...session,
       mode: ranking ? "duel" : "curate",
       rankingSessionId: ranking?.id ?? null,
+      canUndoDuelDecision: Boolean(
+        ranking && canUndoCompletedDecision(ranking)
+      ),
       projectScopeOpen: ranking?.projectScopeOpen ?? false,
       totalPhotos: rows.length,
       items: rows.map((row) => ({
@@ -757,6 +846,7 @@ export const getNextPair = os.input(GetNextPairSchema).handler(({ input }) => {
 
   // Filter out photos the frontend can't load (prevents infinite retry loop)
   const excludeIds = input.excludeSessionPhotoIds ?? [];
+  const beforeExclusions = pending.length;
   if (excludeIds.length > 0) {
     const excludeSet = new Set(excludeIds);
     const before = pending.length;
@@ -833,6 +923,34 @@ export const getNextPair = os.input(GetNextPairSchema).handler(({ input }) => {
         };
       }
     }
+    const unavailableLibraryPhotos = beforeExclusions - pending.length;
+    if (
+      session?.mode === "duel" &&
+      !session.projectId &&
+      session.status !== "completed"
+    ) {
+      const changed =
+        db
+          .select({ count: sql<number>`count(*)` })
+          .from(cullSessionPhotos)
+          .innerJoin(photos, eq(cullSessionPhotos.photoId, photos.id))
+          .where(
+            and(
+              eq(cullSessionPhotos.sessionId, input.sessionId),
+              isNull(photos.deletedAt),
+              sql`${cullSessionPhotos.contentRevision} <> ${photos.contentRevision}`
+            )
+          )
+          .get()?.count ?? 0;
+      if (unavailableLibraryPhotos > 0 || changed > 0) {
+        return {
+          done: false,
+          unavailableLibraryPhotos,
+          changedLibraryPhotos: changed,
+          stats: extraStats,
+        };
+      }
+    }
     return { done: !waiting, waiting, preparing: waiting, stats: extraStats };
   }
 
@@ -841,9 +959,7 @@ export const getNextPair = os.input(GetNextPairSchema).handler(({ input }) => {
     return exhausted();
   }
 
-  const activeCandidates = session.projectId
-    ? projectActiveCandidateCaches.get(session.id)
-    : undefined;
+  const activeCandidates = projectActiveCandidateCaches.get(session.id);
   if (activeCandidates) {
     const byId = new Map(pending.map((row) => [row.id, row]));
     const current = activeCandidates.ids.map((id) => byId.get(id));
@@ -1022,59 +1138,22 @@ export const getNextPair = os.input(GetNextPairSchema).handler(({ input }) => {
     .orderBy(asc(cullActionLogs.id))
     .all() as LogRow[];
 
-  if (pairCache) {
-    // Append new pairs to existing cache
-    for (const log of newComparedLogs) {
-      try {
-        const p = JSON.parse(log.payload);
-        const idA = p.winnerId;
-        const idB = p.loserId;
-        if (!(idA && idB)) {
-          continue;
-        }
-        pairCache.set.add(`${idA}-${idB}`);
-        pairCache.set.add(`${idB}-${idA}`);
-        pairCache.latestKey = `${idA}-${idB}`;
-        pairCache.maxLogId = Math.max(pairCache.maxLogId, log.id);
-      } catch {
-        /* skip */
-      }
-    }
-  } else {
-    // First call: load all existing logs
-    const allLogs = db
-      .select({ id: cullActionLogs.id, payload: cullActionLogs.payload })
-      .from(cullActionLogs)
-      .where(
-        and(
-          eq(cullActionLogs.sessionId, input.sessionId),
-          sql`${cullActionLogs.action} IN ('compare', 'draw')`
-        )
-      )
-      .orderBy(asc(cullActionLogs.id))
-      .all() as LogRow[];
-
-    const set = new Set<string>();
-    let latestKey: string | null = null;
-    let maxId = 0;
-    for (const log of allLogs) {
-      try {
-        const p = JSON.parse(log.payload);
-        const idA = p.winnerId;
-        const idB = p.loserId;
-        if (!(idA && idB)) {
-          continue;
-        }
-        latestKey = `${idA}-${idB}`;
-        set.add(latestKey);
-        set.add(`${idB}-${idA}`);
-        maxId = Math.max(maxId, log.id);
-      } catch {
-        /* skip */
-      }
-    }
-    pairCache = { set, latestKey, maxLogId: maxId };
+  if (!pairCache) {
+    pairCache = { set: new Set(), latestKey: null, maxLogId: 0 };
     setBoundedCullCache(comparedPairCaches, input.sessionId, pairCache);
+  }
+  for (const log of newComparedLogs) {
+    pairCache.maxLogId = log.id;
+    try {
+      const [idA, idB] = duelLogPhotoIds(JSON.parse(log.payload));
+      if (idA && idB) {
+        pairCache.latestKey = `${idA}-${idB}`;
+        pairCache.set.add(pairCache.latestKey);
+        pairCache.set.add(`${idB}-${idA}`);
+      }
+    } catch {
+      // Ignore malformed historical payloads.
+    }
   }
 
   const comparedPairs = pairCache.set;
@@ -1529,16 +1608,69 @@ export const submitComparison = os
     return result;
   });
 
-export const undoLastAction = os.input(SessionIdSchema).handler(({ input }) => {
+function duelLogPhotoIds(payload: Record<string, unknown>) {
+  return [
+    Number(payload.photoAId ?? payload.winnerId),
+    Number(payload.photoBId ?? payload.loserId),
+  ];
+}
+
+function undoCullFavorite(photoId: number, logId: number) {
+  getDatabase()
+    .update(photos)
+    .set({ isFavorite: false, cullFavoriteOwner: null })
+    .where(
+      and(
+        eq(photos.id, photoId),
+        eq(photos.isFavorite, true),
+        eq(photos.cullFavoriteOwner, logId)
+      )
+    )
+    .run();
+}
+
+function syncCullFavorite(photoIds: number[], logId: number) {
+  for (let index = 0; index < photoIds.length; index += SQLITE_ID_CHUNK_SIZE) {
+    getDatabase()
+      .update(photos)
+      .set({ isFavorite: true, cullFavoriteOwner: logId })
+      .where(
+        and(
+          inArray(
+            photos.id,
+            photoIds.slice(index, index + SQLITE_ID_CHUNK_SIZE)
+          ),
+          sql`coalesce(${photos.isFavorite}, 0) = 0`
+        )
+      )
+      .run();
+  }
+}
+
+function assertCullStatusPhoto(row: {
+  deletedAt: unknown;
+  revision: number;
+  acceptedRevision: number;
+}) {
+  if (row.deletedAt != null || row.revision !== row.acceptedRevision) {
+    throw new Error("CULL_CONTENT_REVIEW_REQUIRED");
+  }
+}
+
+function undoCullLog(input: { sessionId: number; naturalDuel?: boolean }) {
   const projectSession = getProjectCullSession(input.sessionId);
-  if (projectSession?.projectId && projectSession.mode === "curate") {
+  if (
+    !input.naturalDuel &&
+    projectSession?.projectId &&
+    projectSession.mode === "curate"
+  ) {
     return undoShootingProjectSelection(projectSession.projectId).then(() => ({
       success: true,
     }));
   }
   const db = getDatabase();
   const session = db
-    .select({ status: cullSessions.status })
+    .select()
     .from(cullSessions)
     .where(eq(cullSessions.id, input.sessionId))
     .get();
@@ -1548,7 +1680,9 @@ export const undoLastAction = os.input(SessionIdSchema).handler(({ input }) => {
     .where(
       and(
         eq(cullActionLogs.sessionId, input.sessionId),
-        sql`${cullActionLogs.action} != 'undo'`
+        input.naturalDuel
+          ? inArray(cullActionLogs.action, ["compare", "draw"])
+          : sql`${cullActionLogs.action} != 'undo'`
       )
     )
     .orderBy(desc(cullActionLogs.id))
@@ -1559,6 +1693,7 @@ export const undoLastAction = os.input(SessionIdSchema).handler(({ input }) => {
     return { success: false, reason: "没有可撤销的操作" };
   }
   if (
+    !input.naturalDuel &&
     session?.status === "completed" &&
     lastLog.action !== "status" &&
     lastLog.action !== "batchStatus" &&
@@ -1569,6 +1704,24 @@ export const undoLastAction = os.input(SessionIdSchema).handler(({ input }) => {
   }
 
   const payload = JSON.parse(lastLog.payload) as Record<string, unknown>;
+  const ids = duelLogPhotoIds(payload);
+  if (input.naturalDuel) {
+    if (!(session && canUndoCompletedDecision(session, lastLog))) {
+      return { success: false, reason: "CULL_DUEL_UNDO_UNAVAILABLE" };
+    }
+    const candidates = loadPendingWithMetadata(input.sessionId);
+    if (
+      !ids.every((id) =>
+        candidates.some(
+          (item) =>
+            item.id === id &&
+            (!session.projectId || item.previewStatus === "ready")
+        )
+      )
+    ) {
+      return { success: false, reason: "CULL_DUEL_UNDO_UNAVAILABLE" };
+    }
+  }
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Undoing historical actions requires preserving each action format.
   const result = db.transaction(() => {
     if (lastLog.action === "compare" && payload.winnerId && payload.loserId) {
@@ -1603,8 +1756,7 @@ export const undoLastAction = os.input(SessionIdSchema).handler(({ input }) => {
         .where(eq(cullSessions.id, input.sessionId))
         .run();
     } else if (lastLog.action === "draw") {
-      const photoAId = Number(payload.photoAId ?? payload.winnerId);
-      const photoBId = Number(payload.photoBId ?? payload.loserId);
+      const [photoAId, photoBId] = ids;
       if (!(photoAId && photoBId)) {
         return { success: false, reason: "撤销记录无效" };
       }
@@ -1655,10 +1807,7 @@ export const undoLastAction = os.input(SessionIdSchema).handler(({ input }) => {
             )
           )
           .run();
-        db.update(photos)
-          .set({ isFavorite: entry.previousFavorite })
-          .where(eq(photos.id, entry.photoRefId))
-          .run();
+        undoCullFavorite(entry.photoRefId, lastLog.id);
         if (
           entry.newStatus === "pending" &&
           entry.previousStatus !== "pending"
@@ -1671,7 +1820,7 @@ export const undoLastAction = os.input(SessionIdSchema).handler(({ input }) => {
           progressDelta -= 1;
         }
       }
-      if (progressDelta !== 0) {
+      if (session?.mode === "curate" && progressDelta !== 0) {
         db.update(cullSessions)
           .set({
             completedComparisons: sql`MAX(completed_comparisons + ${progressDelta}, 0)`,
@@ -1723,11 +1872,8 @@ export const undoLastAction = os.input(SessionIdSchema).handler(({ input }) => {
           )
         )
         .run();
-      if (payload.photoRefId && typeof payload.previousFavorite === "boolean") {
-        db.update(photos)
-          .set({ isFavorite: payload.previousFavorite })
-          .where(eq(photos.id, Number(payload.photoRefId)))
-          .run();
+      if (payload.photoRefId) {
+        undoCullFavorite(Number(payload.photoRefId), lastLog.id);
       }
       let progressDelta = 0;
       if (newStatus === "pending" && previousStatus !== "pending") {
@@ -1735,7 +1881,7 @@ export const undoLastAction = os.input(SessionIdSchema).handler(({ input }) => {
       } else if (newStatus !== "pending" && previousStatus === "pending") {
         progressDelta = -1;
       }
-      if (progressDelta !== 0) {
+      if (session?.mode === "curate" && progressDelta !== 0) {
         db.update(cullSessions)
           .set({
             completedComparisons: sql`MAX(completed_comparisons + ${progressDelta}, 0)`,
@@ -1745,12 +1891,28 @@ export const undoLastAction = os.input(SessionIdSchema).handler(({ input }) => {
       }
     }
 
+    if (input.naturalDuel) {
+      db.update(cullSessions)
+        .set({ status: "active", completedAt: null })
+        .where(eq(cullSessions.id, input.sessionId))
+        .run();
+    }
     db.delete(cullActionLogs).where(eq(cullActionLogs.id, lastLog.id)).run();
     return { success: true };
   });
   clearCullPairCaches(input.sessionId);
+  if (input.naturalDuel && result.success) {
+    setBoundedCullCache(projectActiveCandidateCaches, input.sessionId, { ids });
+  }
   return result;
-});
+}
+
+export const undoLastAction = os
+  .input(SessionIdSchema)
+  .handler(({ input }) => undoCullLog(input));
+export const undoLastDuelDecision = os
+  .input(SessionIdSchema)
+  .handler(({ input }) => undoCullLog({ ...input, naturalDuel: true }));
 
 export const updatePhotoStatus = os
   .input(UpdatePhotoStatusSchema)
@@ -1771,7 +1933,9 @@ export const updatePhotoStatus = os
           id: cullSessionPhotos.id,
           photoId: photos.id,
           status: cullSessionPhotos.status,
-          isFavorite: photos.isFavorite,
+          deletedAt: photos.deletedAt,
+          revision: photos.contentRevision,
+          acceptedRevision: cullSessionPhotos.contentRevision,
         })
         .from(cullSessionPhotos)
         .innerJoin(photos, eq(cullSessionPhotos.photoId, photos.id))
@@ -1785,6 +1949,7 @@ export const updatePhotoStatus = os
       if (!existing) {
         throw new Error("照片不在会话中");
       }
+      assertCullStatusPhoto(existing);
       if (existing.status === input.status) {
         return { success: true, changed: false };
       }
@@ -1803,13 +1968,6 @@ export const updatePhotoStatus = os
         .where(eq(cullSessionPhotos.id, existing.id))
         .run();
 
-      if (input.status === "kept" && syncKeptWithFavorites()) {
-        db.update(photos)
-          .set({ isFavorite: true })
-          .where(eq(photos.id, existing.photoId))
-          .run();
-      }
-
       let progressDelta = 0;
       if (session.mode === "curate") {
         progressDelta = getCullProgressDelta(existing.status, input.status);
@@ -1823,7 +1981,8 @@ export const updatePhotoStatus = os
         }
       }
 
-      db.insert(cullActionLogs)
+      const log = db
+        .insert(cullActionLogs)
         .values({
           sessionId: input.sessionId,
           action: "status",
@@ -1832,10 +1991,13 @@ export const updatePhotoStatus = os
             photoRefId: existing.photoId,
             previousStatus: existing.status,
             newStatus: input.status,
-            previousFavorite: Boolean(existing.isFavorite),
           }),
         })
-        .run();
+        .returning({ id: cullActionLogs.id })
+        .get();
+      if (input.status === "kept" && syncKeptWithFavorites()) {
+        syncCullFavorite([existing.photoId], log.id);
+      }
       return { success: true, changed: true };
     });
     clearCullPairCaches(input.sessionId);
@@ -1872,7 +2034,6 @@ export const batchUpdatePhotoStatus = os
         photoRefId: number;
         previousStatus: string;
         newStatus: string;
-        previousFavorite: boolean;
       }> = [];
       for (
         let index = 0;
@@ -1885,7 +2046,9 @@ export const batchUpdatePhotoStatus = os
             id: cullSessionPhotos.id,
             photoId: photos.id,
             status: cullSessionPhotos.status,
-            isFavorite: photos.isFavorite,
+            deletedAt: photos.deletedAt,
+            revision: photos.contentRevision,
+            acceptedRevision: cullSessionPhotos.contentRevision,
           })
           .from(cullSessionPhotos)
           .innerJoin(photos, eq(cullSessionPhotos.photoId, photos.id))
@@ -1896,14 +2059,17 @@ export const batchUpdatePhotoStatus = os
             )
           )
           .all();
+        if (rows.length !== chunk.length) {
+          throw new Error("CULL_CONTENT_REVIEW_REQUIRED");
+        }
         for (const row of rows) {
+          assertCullStatusPhoto(row);
           if (row.status !== input.status) {
             entries.push({
               id: row.id,
               photoRefId: row.photoId,
               previousStatus: row.status,
               newStatus: input.status,
-              previousFavorite: Boolean(row.isFavorite),
             });
           }
         }
@@ -1927,17 +2093,6 @@ export const batchUpdatePhotoStatus = os
             )
           )
           .run();
-        if (input.status === "kept" && syncKeptWithFavorites()) {
-          db.update(photos)
-            .set({ isFavorite: true })
-            .where(
-              inArray(
-                photos.id,
-                chunk.map((entry) => entry.photoRefId)
-              )
-            )
-            .run();
-        }
       }
 
       if (session.mode === "curate") {
@@ -1956,13 +2111,21 @@ export const batchUpdatePhotoStatus = os
         }
       }
 
-      db.insert(cullActionLogs)
+      const log = db
+        .insert(cullActionLogs)
         .values({
           sessionId: input.sessionId,
           action: "batchStatus",
           payload: JSON.stringify({ entries }),
         })
-        .run();
+        .returning({ id: cullActionLogs.id })
+        .get();
+      if (input.status === "kept" && syncKeptWithFavorites()) {
+        syncCullFavorite(
+          entries.map((entry) => entry.photoRefId),
+          log.id
+        );
+      }
       return { success: true, updatedCount: entries.length };
     });
     clearCullPairCaches(input.sessionId);
@@ -2098,24 +2261,47 @@ export const skipSimilarPhotos = os
   });
 
 export const completeSession = os
-  .input(SessionIdSchema)
+  .input(SessionIdSchema.extend({ natural: z.boolean().optional() }))
   .handler(({ input }) => {
     syncProjectCullMembers(input.sessionId);
     if (projectCullPreparing(input.sessionId)) {
       throw new Error("照片仍在准备，请等待文件发现完成");
     }
     const db = getDatabase();
-    const result = db
-      .update(cullSessions)
-      .set({
-        status: "completed",
-        completedAt: sql`COALESCE(completed_at, ${Date.now()})`,
-      })
-      .where(eq(cullSessions.id, input.sessionId))
-      .run();
-    if (result.changes === 0) {
-      throw new Error("选片会话不存在");
-    }
+    db.transaction(() => {
+      const session = db
+        .select()
+        .from(cullSessions)
+        .where(eq(cullSessions.id, input.sessionId))
+        .get();
+      if (!session) {
+        throw new Error("选片会话不存在");
+      }
+      if (session.status === "completed") {
+        return;
+      }
+      const completedAt = Date.now();
+      const last =
+        input.natural && session.mode === "duel"
+          ? latestDuelDecision(session.id, true)
+          : undefined;
+      if (last) {
+        const payload = JSON.parse(last.payload);
+        db.update(cullActionLogs)
+          .set({
+            payload: JSON.stringify({
+              ...payload,
+              naturalCompletionAt: completedAt,
+            }),
+          })
+          .where(eq(cullActionLogs.id, last.id))
+          .run();
+      }
+      db.update(cullSessions)
+        .set({ status: "completed", completedAt })
+        .where(eq(cullSessions.id, session.id))
+        .run();
+    });
 
     clearCullCaches(input.sessionId);
     return { success: true };
@@ -2162,11 +2348,15 @@ export const duplicateSession = os
       .where(
         and(
           eq(cullSessionPhotos.sessionId, input.sessionId),
-          isNull(photos.deletedAt)
+          isNull(photos.deletedAt),
+          cullPhotoFormat
         )
       )
       .all()
       .map((row) => row.photoId);
+    if (photoIds.length === 0) {
+      throw new ORPCError("BAD_REQUEST", { message: "cullNoEligiblePhotos" });
+    }
     if (photoIds.length < 2) {
       throw new Error("至少需要 2 张照片才能复制会话");
     }

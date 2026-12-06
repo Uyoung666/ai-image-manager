@@ -9,6 +9,7 @@ import {
 } from "@/db/schema";
 import type { StartProjectCullInput } from "@/types/cull";
 import type { ShootingProjectPhotoStatus } from "@/types/shooting-project";
+import { isCullPhoto } from "@/utils/cull-photo-format";
 
 export function getProjectCullSession(sessionId: number) {
   return getDatabase()
@@ -107,7 +108,10 @@ export function syncProjectCullMembers(sessionId: number) {
         .map((row) => row.id)
     );
     const discovered = db
-      .select({ id: shootingProjectPhotos.id })
+      .select({
+        id: shootingProjectPhotos.id,
+        filename: shootingProjectPhotos.filename,
+      })
       .from(shootingProjectPhotos)
       .where(eq(shootingProjectPhotos.projectId, project.id))
       .orderBy(
@@ -115,7 +119,9 @@ export function syncProjectCullMembers(sessionId: number) {
         asc(shootingProjectPhotos.relativePath)
       )
       .all();
-    const missing = discovered.filter((photo) => !existing.has(photo.id));
+    const missing = discovered.filter(
+      (photo) => isCullPhoto(photo.filename) && !existing.has(photo.id)
+    );
     for (let index = 0; index < missing.length; index += 400) {
       db.insert(cullSessionPhotos)
         .values(
@@ -127,7 +133,7 @@ export function syncProjectCullMembers(sessionId: number) {
     }
     db.update(cullSessions)
       .set({
-        totalPhotos: discovered.length,
+        totalPhotos: existing.size + missing.length,
         ...(project.initialScanCompleted ? { projectScopeOpen: false } : {}),
       })
       .where(eq(cullSessions.id, sessionId))
@@ -165,6 +171,7 @@ export function startProjectCullSession(input: StartProjectCullInput) {
   const all = db
     .select({
       id: shootingProjectPhotos.id,
+      filename: shootingProjectPhotos.filename,
       status: shootingProjectPhotos.status,
     })
     .from(shootingProjectPhotos)
@@ -173,7 +180,8 @@ export function startProjectCullSession(input: StartProjectCullInput) {
       asc(shootingProjectPhotos.createdAt),
       asc(shootingProjectPhotos.relativePath)
     )
-    .all();
+    .all()
+    .filter((photo) => isCullPhoto(photo.filename));
   if (
     input.mode === "duel" &&
     project.workflow === "hybrid" &&

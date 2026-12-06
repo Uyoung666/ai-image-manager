@@ -17,9 +17,13 @@ import {
 } from "@/db/schema";
 import { clearCullCaches } from "@/ipc/cull/cache";
 import {
+  addPhotosToSession,
   archiveSession,
   batchUpdatePhotoStatus,
+  completeSession,
+  countCullSourcePhotos,
   createSession,
+  duplicateSession,
   getNextPair,
   getProjectResults,
   getSession,
@@ -28,6 +32,7 @@ import {
   listTaskSummaries,
   submitComparison,
   undoLastAction,
+  undoLastDuelDecision,
   updatePhotoStatus,
 } from "@/ipc/cull/handlers";
 import {
@@ -826,12 +831,57 @@ describe("direct-folder culling reuses gallery culling without AI", () => {
     ).toBe(true);
   });
 
-  it("preserves gallery pending filtering, favorite synchronization and comparison undo with unindexed photos", async () => {
+  it("excludes GIFs from new library sessions, additions and copies while preserving history", async () => {
+    const db = getDatabase();
+    const [a, b, gif] = db
+      .insert(photos)
+      .values(
+        ["a.png", "b.jpg", "animated.GIF"].map((filename) => ({
+          filename,
+          path: path.join(runtime.root, filename),
+        }))
+      )
+      .returning()
+      .all();
+    const photoIds = [a.id, gif.id, b.id];
+    await expect(call(countCullSourcePhotos, { photoIds })).resolves.toBe(2);
+    await expect(
+      call(createSession, {
+        name: "GIF only",
+        mode: "curate",
+        photoIds: [gif.id],
+      })
+    ).rejects.toThrow("cullNoEligiblePhotos");
+    const created = await call(createSession, {
+      name: "Mixed",
+      mode: "duel",
+      photoIds,
+    });
+    expect(created?.totalPhotos).toBe(2);
+    const sessionId = created?.id ?? 0;
+    await expect(
+      call(addPhotosToSession, { sessionId, photoIds: [gif.id] })
+    ).resolves.toMatchObject({ addedCount: 0 });
+    db.insert(cullSessionPhotos).values({ sessionId, photoId: gif.id }).run();
+    const copy = await call(duplicateSession, { sessionId });
+    const members = (id: number) =>
+      db
+        .select({ photoId: cullSessionPhotos.photoId })
+        .from(cullSessionPhotos)
+        .where(eq(cullSessionPhotos.sessionId, id))
+        .all()
+        .map((row) => row.photoId)
+        .toSorted();
+    expect(members(copy.sessionId)).toEqual([a.id, b.id]);
+    expect(members(sessionId)).toEqual(photoIds.toSorted());
+  });
+
+  it("keeps selected and rejected gallery photos in active PK and undoes selection separately", async () => {
     const db = getDatabase();
     const gallery = db
       .insert(photos)
       .values(
-        [0, 1, 2].map((index) => ({
+        [0, 1].map((index) => ({
           path: path.join(runtime.root, `gallery-${index}.jpg`),
           filename: `gallery-${index}.jpg`,
           width: 100,
@@ -862,12 +912,23 @@ describe("direct-folder culling reuses gallery culling without AI", () => {
       db.select().from(photos).where(eq(photos.id, gallery[0].id)).get()
         ?.isFavorite
     ).toBe(true);
+    await call(updatePhotoStatus, {
+      sessionId: session.id,
+      photoId: rows[1].id,
+      status: "rejected",
+    });
     const next = await call(getNextPair, { sessionId: session.id });
     expect(next).toMatchObject({ done: false });
+    if (!("pair" in next && next.pair)) {
+      throw new Error("Active PK must still have a pair");
+    }
+    expect(next.pair.map((item) => item.sessionPhotoId).sort()).toEqual(
+      rows.map((row) => row.id).sort()
+    );
     await call(submitComparison, {
       sessionId: session.id,
-      winnerId: rows[1].id,
-      loserId: rows[2].id,
+      winnerId: rows[0].id,
+      loserId: rows[1].id,
     });
     await call(undoLastAction, { sessionId: session.id });
     expect(
@@ -876,8 +937,17 @@ describe("direct-folder culling reuses gallery culling without AI", () => {
         .from(cullSessionPhotos)
         .where(eq(cullSessionPhotos.sessionId, session.id))
         .all()
-        .every((photo) => photo.rating === 1500)
+        .every((photo) => photo.rating === 1500 && photo.comparisons === 0)
     ).toBe(true);
+    await call(undoLastAction, { sessionId: session.id });
+    const restored = await call(getSession, { sessionId: session.id });
+    expect(restored.completedComparisons).toBe(0);
+    expect(restored.items.find((item) => item.id === rows[0].id)?.status).toBe(
+      "kept"
+    );
+    expect(restored.items.find((item) => item.id === rows[1].id)?.status).toBe(
+      "pending"
+    );
     expect(
       db
         .select()
@@ -885,6 +955,78 @@ describe("direct-folder culling reuses gallery culling without AI", () => {
         .all()
         .every((photo) => !(photo.isIndexed || photo.isAiProcessed))
     ).toBe(true);
+  });
+
+  it.each([
+    false,
+    true,
+  ])("preserves PK progress when undoing a result selection (batch=%s)", async (batch) => {
+    const db = getDatabase();
+    const session = db
+      .insert(cullSessions)
+      .values({
+        name: "Gallery PK results",
+        mode: "duel",
+        status: "completed",
+        completedComparisons: 4,
+      })
+      .returning()
+      .get();
+    const photo = db
+      .insert(photos)
+      .values({
+        path: path.join(runtime.root, "gallery-result.jpg"),
+        filename: "gallery-result.jpg",
+      })
+      .returning()
+      .get();
+    const item = db
+      .insert(cullSessionPhotos)
+      .values({
+        sessionId: session.id,
+        photoId: photo.id,
+        rating: 1600,
+      })
+      .returning()
+      .get();
+
+    if (batch) {
+      await call(batchUpdatePhotoStatus, {
+        sessionId: session.id,
+        photoIds: [item.id],
+        status: "kept",
+      });
+    } else {
+      await call(updatePhotoStatus, {
+        sessionId: session.id,
+        photoId: item.id,
+        status: "kept",
+      });
+    }
+    expect(
+      db
+        .select()
+        .from(cullSessionPhotos)
+        .where(eq(cullSessionPhotos.id, item.id))
+        .get()?.status
+    ).toBe("kept");
+    await expect(
+      call(undoLastAction, { sessionId: session.id })
+    ).resolves.toMatchObject({ success: true });
+    expect(
+      db
+        .select()
+        .from(cullSessionPhotos)
+        .where(eq(cullSessionPhotos.id, item.id))
+        .get()
+    ).toMatchObject({ rating: 1600, status: "pending" });
+    expect(
+      db
+        .select()
+        .from(cullSessions)
+        .where(eq(cullSessions.id, session.id))
+        .get()?.completedComparisons
+    ).toBe(4);
   });
 });
 
@@ -1114,4 +1256,211 @@ it("distinguishes failed previews from active preparation without completing the
     availability: { reason: "offline" },
   });
   expect(listProjectCullSessions(source.id)[0].status).toBe("active");
+});
+
+describe("PK decision and status recovery", () => {
+  function library(count: number) {
+    const db = getDatabase();
+    const session = db
+      .insert(cullSessions)
+      .values({ name: "PK recovery", mode: "duel", pkMode: "quick" })
+      .returning()
+      .get();
+    const sources = Array.from({ length: count }, (_, index) =>
+      db
+        .insert(photos)
+        .values({
+          path: path.join(runtime.root, `pk-${index}.jpg`),
+          filename: `pk-${index}.jpg`,
+          ...(index < 2 ? { phash: "0000000000000000" } : {}),
+        })
+        .returning()
+        .get()
+    );
+    const rows = db
+      .insert(cullSessionPhotos)
+      .values(
+        sources.map((photo) => ({ sessionId: session.id, photoId: photo.id }))
+      )
+      .returning()
+      .all();
+    return { db, sessionId: session.id, rows, sources };
+  }
+
+  it("keeps the library round active when a transient media failure blocks pairing", async () => {
+    const { sessionId, rows } = library(2);
+    await expect(
+      call(getNextPair, { sessionId, excludeSessionPhotoIds: [rows[0].id] })
+    ).resolves.toMatchObject({ done: false, unavailableLibraryPhotos: 1 });
+    await expect(call(getSessionSummary, { sessionId })).resolves.toMatchObject(
+      { status: "active", completedComparisons: 0 }
+    );
+    await expect(call(getNextPair, { sessionId })).resolves.toMatchObject({
+      done: false,
+      pair: expect.any(Array),
+    });
+  });
+
+  it("uses a draw in both incrementally updated and rebuilt pair history", async () => {
+    const { sessionId, rows } = library(3);
+    await expect(call(getNextPair, { sessionId })).resolves.toMatchObject({
+      reason: "similarity",
+    });
+    await call(submitComparison, {
+      sessionId,
+      winnerId: rows[0].id,
+      loserId: rows[1].id,
+      isDraw: true,
+    });
+    for (const clean of [false, true]) {
+      if (clean) {
+        clearCullCaches(sessionId);
+      }
+      const next = await call(getNextPair, { sessionId });
+      expect(
+        "pair" in next &&
+          next.pair?.some((item) => item.sessionPhotoId === rows[2].id)
+      ).toBe(true);
+    }
+  });
+
+  it.each([
+    false,
+    true,
+  ])("only reopens a naturally completed round (natural=%s)", async (natural) => {
+    const { sessionId, rows } = library(2);
+    const decision = { sessionId, winnerId: rows[0].id, loserId: rows[1].id };
+    for (let i = 0; i < 4; i++) {
+      await call(submitComparison, decision);
+    }
+    const before = await call(getSession, { sessionId });
+    await call(submitComparison, decision);
+    await expect(call(getNextPair, { sessionId })).resolves.toMatchObject({
+      done: true,
+    });
+    await call(completeSession, { sessionId, natural });
+    await expect(call(getSession, { sessionId })).resolves.toMatchObject({
+      canUndoDuelDecision: natural,
+    });
+    await expect(
+      call(undoLastDuelDecision, { sessionId })
+    ).resolves.toMatchObject({ success: natural });
+    const after = await call(getSession, { sessionId });
+    expect(after.status).toBe(natural ? "active" : "completed");
+    if (natural) {
+      expect(after.items).toEqual(before.items);
+      expect(after.completedComparisons).toBe(before.completedComparisons);
+      await expect(call(getNextPair, { sessionId })).resolves.toMatchObject({
+        done: false,
+        pair: expect.any(Array),
+      });
+    }
+  });
+
+  it("reopens project PK without undoing project selection and blocks archive edits", async () => {
+    const source = project(2, "kept");
+    const round = startProjectCullSession({
+      projectId: source.id,
+      mode: "duel",
+      pkMode: "quick",
+    });
+    const first = await call(getNextPair, { sessionId: round.id });
+    if (!("pair" in first && first.pair)) {
+      throw new Error("Expected a project pair");
+    }
+    const input = {
+      sessionId: round.id,
+      winnerId: first.pair[0].sessionPhotoId,
+      loserId: first.pair[1].sessionPhotoId,
+      isDraw: true,
+    };
+    for (let i = 0; i < 5; i++) {
+      await call(submitComparison, input);
+    }
+    await call(completeSession, { sessionId: round.id, natural: true });
+    const before = decisions(source.id);
+    getDatabase()
+      .update(shootingProjects)
+      .set({ archivedAt: Date.now() })
+      .where(eq(shootingProjects.id, source.id))
+      .run();
+    await expect(
+      call(undoLastDuelDecision, { sessionId: round.id })
+    ).resolves.toMatchObject({ success: false });
+    getDatabase()
+      .update(shootingProjects)
+      .set({ archivedAt: null })
+      .where(eq(shootingProjects.id, source.id))
+      .run();
+    await expect(
+      call(undoLastDuelDecision, { sessionId: round.id })
+    ).resolves.toMatchObject({ success: true });
+    expect(decisions(source.id)).toEqual(before);
+    await expect(
+      call(getSessionSummary, { sessionId: round.id })
+    ).resolves.toMatchObject({ status: "active", completedComparisons: 4 });
+  });
+
+  it("rejects changed and deleted content before writing any batch members", async () => {
+    const { db, sessionId, rows, sources } = library(2);
+    db.update(photos)
+      .set({ contentRevision: 2 })
+      .where(eq(photos.id, sources[1].id))
+      .run();
+    await expect(
+      call(batchUpdatePhotoStatus, {
+        sessionId,
+        photoIds: rows.map(({ id }) => id),
+        status: "kept",
+      })
+    ).rejects.toThrow("CULL_CONTENT_REVIEW_REQUIRED");
+    expect(
+      db
+        .select()
+        .from(cullSessionPhotos)
+        .all()
+        .map(({ status }) => status)
+    ).toEqual(["pending", "pending"]);
+    db.update(photos)
+      .set({ deletedAt: Date.now() })
+      .where(eq(photos.id, sources[0].id))
+      .run();
+    await expect(
+      call(updatePhotoStatus, {
+        sessionId,
+        photoId: rows[0].id,
+        status: "kept",
+      })
+    ).rejects.toThrow("CULL_CONTENT_REVIEW_REQUIRED");
+    expect(db.select().from(cullActionLogs).all()).toHaveLength(0);
+  });
+
+  it("only reverses favorites that still belong to the selection operation", async () => {
+    const { db, sessionId, rows, sources } = library(2);
+    await call(batchUpdatePhotoStatus, {
+      sessionId,
+      photoIds: rows.map(({ id }) => id),
+      status: "kept",
+    });
+    expect(
+      db
+        .select()
+        .from(photos)
+        .all()
+        .every(({ cullFavoriteOwner }) => cullFavoriteOwner != null)
+    ).toBe(true);
+    // An explicit favorite edit relinquishes the selection log's ownership.
+    db.update(photos)
+      .set({ isFavorite: true, cullFavoriteOwner: null })
+      .where(eq(photos.id, sources[0].id))
+      .run();
+    await call(undoLastAction, { sessionId });
+    expect(
+      db
+        .select()
+        .from(photos)
+        .all()
+        .map(({ isFavorite }) => isFavorite)
+    ).toEqual([true, false]);
+  });
 });

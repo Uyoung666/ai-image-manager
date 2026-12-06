@@ -55,6 +55,7 @@ interface SessionPhoto {
 
 export interface Session {
   archivedAt?: number | null;
+  canUndoDuelDecision?: boolean;
   completedAt: number | null;
   completedComparisons: number;
   createdAt: number;
@@ -130,6 +131,8 @@ function CullSessionContent({
   onMutationSuccess,
   onRetry,
   onUpdate,
+  onViewResults,
+  onDuelResumed,
   resultData,
   resultIsError,
   session,
@@ -139,6 +142,8 @@ function CullSessionContent({
   onMutationSuccess: () => void;
   onRetry: () => void;
   onUpdate: () => void;
+  onViewResults: () => void;
+  onDuelResumed: () => void;
   resultData: Session | null;
   resultIsError: boolean;
   session: SessionSummary;
@@ -148,13 +153,23 @@ function CullSessionContent({
 
   if (!showResults) {
     return isDuel ? (
-      <CullDuel onMutationSuccess={onMutationSuccess} session={session} />
+      <CullDuel
+        onMutationSuccess={onMutationSuccess}
+        onViewResults={onViewResults}
+        session={session}
+      />
     ) : (
       <CullCurate onMutationSuccess={onMutationSuccess} session={session} />
     );
   }
   if (resultData) {
-    return <CullResult onUpdate={onUpdate} session={resultData} />;
+    return (
+      <CullResult
+        onDuelResumed={onDuelResumed}
+        onUpdate={onUpdate}
+        session={resultData}
+      />
+    );
   }
   if (resultIsError) {
     return (
@@ -380,7 +395,7 @@ export function CullSessionPage() {
               </TooltipTrigger>
               <TooltipContent>{session.name}</TooltipContent>
             </Tooltip>
-            {!showResults && (
+            {!(showResults || isDuel) && (
               <span className="min-w-0 truncate text-[12px] text-muted-foreground/70">
                 <SessionProgress
                   isDuel={isDuel}
@@ -391,12 +406,16 @@ export function CullSessionPage() {
                 />
               </span>
             )}
-            <span className="shrink-0 rounded-[4px] bg-success/10 px-1.5 py-0.5 font-medium text-[10px] text-success">
-              {t("cullKeptCount", { count: keepCount })}
-            </span>
-            <span className="shrink-0 rounded-[4px] bg-destructive/10 px-1.5 py-0.5 font-medium text-[10px] text-destructive">
-              {t("cullRejectedCount", { count: rejectCount })}
-            </span>
+            {(showResults || !isDuel) && (
+              <>
+                <span className="shrink-0 rounded-[4px] bg-success/10 px-1.5 py-0.5 font-medium text-[10px] text-success">
+                  {t("cullKeptCount", { count: keepCount })}
+                </span>
+                <span className="shrink-0 rounded-[4px] bg-destructive/10 px-1.5 py-0.5 font-medium text-[10px] text-destructive">
+                  {t("cullRejectedCount", { count: rejectCount })}
+                </span>
+              </>
+            )}
           </div>
           {session.archivedAt != null && (
             <span className="shrink-0 px-2 text-muted-foreground text-xs">
@@ -500,6 +519,15 @@ export function CullSessionPage() {
       >
         <CullSessionContent
           isDuel={isDuel}
+          onDuelResumed={async () => {
+            await Promise.all([
+              sessionQuery.refetch(),
+              queryClient.resetQueries({
+                queryKey: ["cull", "pair", Number(sessionId)],
+              }),
+            ]);
+            setShowResults(false);
+          }}
           onMutationSuccess={onMutationSuccess}
           onRetry={() => resultQuery.refetch()}
           onUpdate={() => {
@@ -510,6 +538,7 @@ export function CullSessionPage() {
               queryKey: ["cull", "session", sessionId],
             });
           }}
+          onViewResults={() => setShowResults(true)}
           resultData={resultQuery.data ?? null}
           resultIsError={resultQuery.isError}
           session={session}

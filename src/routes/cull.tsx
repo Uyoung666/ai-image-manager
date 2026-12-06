@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import {
   createFileRoute,
   Outlet,
@@ -36,6 +37,7 @@ import {
   rememberCullReturn,
   saveCullSearch,
 } from "@/utils/cull-navigation";
+import { cullSourceStatusKey } from "@/utils/cull-photo-format";
 
 interface Folder {
   displayName: string;
@@ -77,6 +79,7 @@ function CullListEmpty({
   );
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The list coordinates the existing task dialogs and their lifecycle.
 export function CullListPage({
   archivedView = false,
 }: {
@@ -104,6 +107,21 @@ export function CullListPage({
   const [folders, setFolders] = useState<Folder[]>([]);
   const [selectedFolderId, setSelectedFolderId] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
+  const folderCountQuery = useQuery({
+    enabled: createOpen && selectedFolderId !== null,
+    queryKey: ["cull", "eligible-count", selectedFolderId],
+    queryFn: () =>
+      cullActions.countCullSourcePhotos({
+        folderId: selectedFolderId ?? undefined,
+      }),
+  });
+  const folderCount = folderCountQuery.data;
+  const folderStatus =
+    folderCount === 1 && newMode === "duel"
+      ? "cullProject.pkNeedTwo"
+      : cullSourceStatusKey(folderCount, folderCountQuery.isError);
+  const canStartFromFolder =
+    folderCount !== undefined && folderCount >= (newMode === "duel" ? 2 : 1);
   const [savingTask, setSavingTask] = useState(false);
   const [pendingDeleteTask, setPendingDeleteTask] =
     useState<CullTaskSummary | null>(null);
@@ -215,7 +233,7 @@ export function CullListPage({
   }
 
   async function handleCreate() {
-    if (creating) {
+    if (creating || (selectedFolderId !== null && !canStartFromFolder)) {
       return;
     }
 
@@ -247,7 +265,15 @@ export function CullListPage({
       });
     } catch (err) {
       console.error("[handleCreate] failed:", err);
-      toast.error(t("cullCreateSessionFailed"));
+      const message = err instanceof Error ? err.message : "";
+      toast.error(
+        t(
+          message === "cullNoEligiblePhotos" ||
+            message === "cullProject.pkNeedTwo"
+            ? message
+            : "cullCreateSessionFailed"
+        )
+      );
     } finally {
       setCreating(false);
     }
@@ -284,7 +310,13 @@ export function CullListPage({
       toast.success(t("cullSessionDuplicated"));
     } catch (error) {
       console.error("[handleDuplicate] failed:", error);
-      toast.error(t("cullActionFailed"));
+      toast.error(
+        t(
+          error instanceof Error && error.message === "cullNoEligiblePhotos"
+            ? "cullNoEligiblePhotos"
+            : "cullActionFailed"
+        )
+      );
     }
   }
 
@@ -650,6 +682,11 @@ export function CullListPage({
                 {t("cullSelectFolderHint")}
               </p>
             )}
+            {selectedFolderId !== null && (
+              <p className="text-[11px] text-muted-foreground" role="status">
+                {t(folderStatus, { count: folderCount })}
+              </p>
+            )}
 
             {/* Actions */}
             <div className="flex flex-wrap justify-end gap-2 pt-2">
@@ -662,7 +699,9 @@ export function CullListPage({
               </button>
               <button
                 className="rounded-[6px] bg-primary px-4 py-2 text-[12px] text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
-                disabled={creating}
+                disabled={
+                  creating || (selectedFolderId !== null && !canStartFromFolder)
+                }
                 onClick={handleCreate}
                 type="button"
               >

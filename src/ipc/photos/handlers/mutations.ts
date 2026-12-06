@@ -819,7 +819,7 @@ export const toggleFavorite = os
     db.transaction(() => {
       for (let offset = 0; offset < input.ids.length; offset += 1000) {
         db.update(photos)
-          .set({ isFavorite: input.favorite })
+          .set({ isFavorite: input.favorite, cullFavoriteOwner: null })
           .where(inArray(photos.id, input.ids.slice(offset, offset + 1000)))
           .run();
       }
