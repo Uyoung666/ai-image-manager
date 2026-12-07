@@ -13,6 +13,7 @@ import {
 import { getDatabase } from "@/db";
 import { photos, photoTags } from "@/db/schema";
 import type { Photo } from "@/types/photo";
+import { gifMetadataColumns } from "./gif-metadata";
 import { libraryStatusColumns } from "./library-status-query";
 import {
   buildPhotoListFilter,
@@ -46,6 +47,7 @@ const columns = {
   id: photos.id,
   path: photos.path,
   filename: photos.filename,
+  ...gifMetadataColumns,
   fileSize: photos.fileSize,
   fileDate: photos.fileDate,
   width: photos.width,

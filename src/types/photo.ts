@@ -19,7 +19,13 @@ export type SearchMatch =
   | { kind: "image"; score: number }
   | { kind: "semantic"; score: number };
 
-export interface Photo extends LibraryPhotoStatus {
+export interface GifMetadata {
+  animationDurationMs?: number | null;
+  animationFrameCount?: number | null;
+  animationLoopCount?: number | null;
+}
+
+export interface Photo extends LibraryPhotoStatus, GifMetadata {
   dominantColors?: string | null;
   fileDate?: number | null;
   filename: string;

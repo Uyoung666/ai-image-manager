@@ -23,6 +23,7 @@ import {
 } from "@/db/schema";
 import { invalidateCountCache } from "@/ipc/photos/handlers/listing";
 import { getGalleryAlbumMemberIds } from "@/services/gallery-albums";
+import { gifMetadataColumns } from "@/services/gif-metadata";
 import {
   getSequenceFolderIds,
   notifySequencesChanged,
@@ -133,6 +134,7 @@ const photoFields = {
   id: photos.id,
   path: photos.path,
   filename: photos.filename,
+  ...gifMetadataColumns,
   fileSize: photos.fileSize,
   fileDate: photos.fileDate,
   width: photos.width,

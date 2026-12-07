@@ -12,6 +12,7 @@ import {
   photos,
   photoTags,
 } from "@/db/schema";
+import { gifMetadataColumns } from "@/services/gif-metadata";
 import { libraryStatusColumns } from "@/services/library-status-query";
 import { readPhotoExif } from "@/services/photo-exif";
 import { buildPhotoListFilter } from "@/services/photo-list-filter";
@@ -300,6 +301,7 @@ export const listPhotos = os.input(ListSchema).handler(({ input }) => {
       path: photos.path,
       folderId: photos.folderId,
       filename: photos.filename,
+      ...gifMetadataColumns,
       fileSize: photos.fileSize,
       fileDate: photos.fileDate,
       width: photos.width,
@@ -441,6 +443,7 @@ export const getPhotoDetail = os.input(IdSchema).handler(({ input }) => {
       path: photos.path,
       folderId: photos.folderId,
       filename: photos.filename,
+      ...gifMetadataColumns,
       fileSize: photos.fileSize,
       fileDate: photos.fileDate,
       width: photos.width,

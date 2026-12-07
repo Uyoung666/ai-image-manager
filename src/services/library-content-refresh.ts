@@ -604,6 +604,9 @@ async function refreshOne(
       throw new Error("Source metadata could not be read");
     }
     const {
+      animationDurationMs,
+      animationFrameCount,
+      animationLoopCount,
       colorBucket,
       colorSpace,
       dominantColors,
@@ -630,6 +633,10 @@ async function refreshOne(
                   refreshError: null,
                 }
               : {
+                  animationDurationMs,
+                  animationFrameCount,
+                  animationLoopCount,
+                  animationIndexVersion: null,
                   colorBucket,
                   colorSpace,
                   dominantColors,

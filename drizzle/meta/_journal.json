@@ -505,6 +505,13 @@
       "when": 1796432541813,
       "tag": "0071_cull_favorite_owner",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "6",
+      "when": 1796604670808,
+      "tag": "0072_gif_animation",
+      "breakpoints": true
     }
   ]
 }

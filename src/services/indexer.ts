@@ -12,6 +12,7 @@ import { invalidateFoldersCache } from "@/utils/folder-paths";
 import { importPathKey } from "@/utils/import-path";
 import { containsLibraryPath } from "@/utils/library-roots";
 import { createLogger } from "@/utils/logger";
+import { gifMetadata } from "../../scripts/gif-frames.mjs";
 import { deletePhotoVectors } from "./ai-embedder";
 import {
   createBackgroundWatcher,
@@ -428,6 +429,7 @@ async function readBasicMeta(filePath: string): Promise<{
   orientation: ExifOrientation;
   thumbnailInput?: Buffer;
   thumbnailPrepared?: boolean;
+  animation?: ReturnType<typeof gifMetadata>;
 } | null> {
   try {
     const heif = await prepareHeifImport(filePath, getThumbnailSize("md"));
@@ -486,6 +488,7 @@ async function readBasicMeta(filePath: string): Promise<{
       hasAlpha: meta.hasAlpha,
       orientation,
       thumbnailInput,
+      animation: gifMetadata(meta),
     };
   } catch {
     return null;
@@ -520,6 +523,9 @@ async function readExif(
 }
 
 interface PhotoRecord {
+  animationDurationMs?: number | null;
+  animationFrameCount?: number | null;
+  animationLoopCount?: number | null;
   colorBucket: number | null;
   colorSpace: string;
   dominantColors: string | null;
@@ -775,6 +781,9 @@ export async function preparePhotoRecord(
     width: meta.width,
     height: meta.height,
     format: meta.format,
+    animationFrameCount: meta.animation?.animationFrameCount ?? null,
+    animationDurationMs: meta.animation?.animationDurationMs ?? null,
+    animationLoopCount: meta.animation?.animationLoopCount ?? null,
     colorSpace: meta.colorSpace,
     colorBucket,
     hasAlpha: meta.hasAlpha,

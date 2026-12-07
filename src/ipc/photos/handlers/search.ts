@@ -31,6 +31,7 @@ import {
   searchByTextWithPlan as aiSearchByTextWithPlan,
   isAiSearchReady,
 } from "@/services/ai-embedder";
+import { gifMetadataColumns } from "@/services/gif-metadata";
 import { createImageSearchPreview } from "@/services/image-search-preview";
 import {
   libraryStatusColumns,
@@ -105,6 +106,7 @@ const SEARCH_PHOTO_COLUMNS = {
   path: photos.path,
   folderId: photos.folderId,
   filename: photos.filename,
+  ...gifMetadataColumns,
   fileSize: photos.fileSize,
   fileDate: photos.fileDate,
   width: photos.width,

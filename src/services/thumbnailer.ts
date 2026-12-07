@@ -19,6 +19,7 @@ import { recordGalleryMediaStat } from "@/utils/gallery-perf";
 import { createLogger } from "@/utils/logger";
 import { resolveSafePath } from "@/utils/path-security";
 import { PrioritySemaphore } from "@/utils/priority-semaphore";
+import { gifCoverPage } from "../../scripts/gif-frames.mjs";
 import { isHeifInput } from "../../scripts/heif-decoder.mjs";
 import type { HeifDecodeRequest } from "../../scripts/heif-input.mjs";
 import {
@@ -573,8 +574,9 @@ async function doGenerateDuelPreview(
     }
     const inputMetadata = await sharp(input, { failOn: "none" }).metadata();
     const orientation = await resolveImageOrientation(imagePath, inputMetadata);
+    const page = await gifCoverPage(input, inputMetadata);
     const pipeline = applyExifOrientation(
-      sharp(input, { failOn: "none" }),
+      sharp(input, { failOn: "none", page }),
       orientation
     )
       .resize(DUEL_PREVIEW_LONG_EDGE, DUEL_PREVIEW_LONG_EDGE, {

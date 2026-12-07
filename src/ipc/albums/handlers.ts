@@ -12,6 +12,7 @@ import {
   getGalleryAlbumLayout,
   getGalleryAlbumPage,
 } from "@/services/gallery-albums";
+import { gifMetadataColumns } from "@/services/gif-metadata";
 import {
   evaluateSmartAlbum,
   validateSmartRules,
@@ -221,6 +222,7 @@ export const getAlbum = os.input(IdSchema).handler(({ input }) => {
             path: photos.path,
             width: photos.width,
             height: photos.height,
+            ...gifMetadataColumns,
             fileSize: photos.fileSize,
             format: photos.format,
             thumbnailPath: photos.thumbnailPath,
@@ -252,6 +254,7 @@ export const getAlbum = os.input(IdSchema).handler(({ input }) => {
       path: photos.path,
       width: photos.width,
       height: photos.height,
+      ...gifMetadataColumns,
       fileSize: photos.fileSize,
       format: photos.format,
       thumbnailPath: photos.thumbnailPath,
@@ -527,6 +530,7 @@ export const evaluateSmartAlbumHandler = os
         path: photos.path,
         width: photos.width,
         height: photos.height,
+        ...gifMetadataColumns,
         fileSize: photos.fileSize,
         format: photos.format,
         thumbnailPath: photos.thumbnailPath,
