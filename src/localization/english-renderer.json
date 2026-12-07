@@ -60,6 +60,7 @@
     "refreshQueued": "Refresh queued.",
     "relink": "Choose new location",
     "relinkDescription": "Review matches before updating file locations in the library.",
+    "relinkMerge": "Confirm to merge {{count}} duplicate index records into the originals. Files on disk are kept.",
     "relinkBlocked": "This location has conflicts. Choose a different location.",
     "relinkUpdated": "Updated {{count}} photo records.",
     "relinkWeak": "Confirm this file belongs to the original photo (content unverified)",
@@ -148,6 +149,7 @@
     "errors": {
       "RELINK_EXPIRED": "The preview expired. Check the new location again.",
       "RELINK_STALE": "Files or records changed. Check again.",
+      "RELINK_MERGE_CONFLICT": "The target photos, folders, or library links conflict with the original records.",
       "RELINK_CONFLICT": "The location conflicts with library records. Choose another.",
       "RELINK_BUSY": "Wait for the current import or relink task.",
       "LIBRARY_TASK_BUSY": "A library task is running. View its progress.",

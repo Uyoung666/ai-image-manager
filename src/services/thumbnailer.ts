@@ -1633,6 +1633,17 @@ async function removeUnreferencedThumbnail(
   }
 }
 
+export async function discardRelinkThumbnails(paths: (string | null)[]) {
+  if (!thumbnailDir) {
+    return;
+  }
+  for (const file of new Set(paths)) {
+    if (file && MANAGED_THUMBNAIL_EXTENSION.test(file)) {
+      await removeUnreferencedThumbnail(file, true);
+    }
+  }
+}
+
 export async function deletePhotoThumbnails(imagePath: string): Promise<void> {
   if (!thumbnailDir) {
     return;

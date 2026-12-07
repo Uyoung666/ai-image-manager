@@ -962,6 +962,39 @@ export function Sidebar({
     () => new Map(folders.map((folder) => [folder.id, folder])),
     [folders]
   );
+  const previousActiveFolder = useRef<
+    | {
+        id: number;
+        parentId: number | null;
+      }
+    | undefined
+  >(undefined);
+  useEffect(() => {
+    const current =
+      activeFolderId === null ? undefined : folderById.get(activeFolderId);
+    const previous = previousActiveFolder.current;
+    previousActiveFolder.current = current;
+    if (
+      !current ||
+      previous?.id !== current.id ||
+      previous.parentId === current.parentId
+    ) {
+      return;
+    }
+    const ancestors = new Set<number>();
+    let id = current.parentId;
+    while (id !== null && !ancestors.has(id)) {
+      const folder = folderById.get(id);
+      if (!folder) {
+        break;
+      }
+      ancestors.add(id);
+      id = folder.parentId;
+    }
+    if (ancestors.size) {
+      setExpandedFolderIds((expanded) => new Set([...expanded, ...ancestors]));
+    }
+  }, [activeFolderId, folderById]);
   const validPinnedFolderIds = useMemo(
     () => pinnedFolderIds.filter((id) => folderById.has(id)),
     [folderById, pinnedFolderIds]

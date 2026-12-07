@@ -289,6 +289,7 @@ it("previews missing-record relationship loss before removal", async () => {
 
 it("requires all weak evidence confirmation before applying", () => {
   const preview: RelinkPreview = {
+    duplicateCount: 0,
     token: "preview",
     expiresAt: Date.now() + 600_000,
     total: 101,
@@ -368,6 +369,7 @@ it("treats offline sources neutrally and never retries updates before restoring 
 it("blocks expired previews and offers a fresh inspection", () => {
   const retry = vi.fn();
   const preview: RelinkPreview = {
+    duplicateCount: 0,
     token: "expired",
     expiresAt: Date.now() - 1,
     total: 1,

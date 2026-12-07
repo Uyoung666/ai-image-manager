@@ -5,6 +5,7 @@ import path from "node:path";
 import { type ElectronApplication, expect, type Page } from "@playwright/test";
 import electronPath from "electron";
 import sharp from "sharp";
+import { waitForHomeWindow } from "./helpers/home-window";
 import { preparePackagedExecutable } from "./helpers/packaged-inspection";
 import { createTestRuntime, launchTestApp, test } from "./helpers/test-runtime";
 
@@ -274,7 +275,7 @@ test("retains an offline catalogue, relinks its folder and explicitly removes a 
       stageHistoricalMigrations(root)
     );
     app = await launch();
-    let page = await app.firstWindow();
+    let page = await waitForHomeWindow(app);
     await page.waitForFunction(() => Boolean(window.__e2eNavigate));
     const backupDirectory = path.join(path.dirname(dbPath), "backups");
     const backups = fs
@@ -712,7 +713,7 @@ test("retains an offline catalogue, relinks its folder and explicitly removes a 
       true
     );
     app = await launch();
-    page = await app.firstWindow();
+    page = await waitForHomeWindow(app);
     await page.waitForFunction(() => Boolean(window.__e2eNavigate));
     await page.evaluate(() => window.__e2eNavigate?.("/"));
     expectPreservedRelations();

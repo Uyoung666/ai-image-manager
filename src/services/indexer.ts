@@ -32,6 +32,10 @@ import {
   getOrientedDimensions,
   resolveImageOrientation,
 } from "./image-orientation";
+import {
+  reconcileMovedLibraryFolders,
+  rememberLibraryDirectory,
+} from "./library-folder-moves";
 import { waitForLibraryForegroundIdle } from "./library-foreground";
 import {
   forgetLibraryMoveTarget,
@@ -399,6 +403,10 @@ export function getSupportedExtensions(): string[] {
 
 function getFolderDepth(folderPath: string): number {
   return folderPath.split(path.sep).filter(Boolean).length;
+}
+
+function isSkippedDirectory(directory: string): boolean {
+  return SKIP_PATTERNS.some((pattern) => pattern.test(directory));
 }
 
 function shouldIndex(filePath: string): boolean {
@@ -1141,7 +1149,7 @@ export async function scanFolder(
           : eq(folders.path, resolvedPath)
       )
       .get();
-    const folderExisted = !!folder;
+    let folderExisted = !!folder;
     if (folder) {
       resolvedPath = folder.path;
     }
@@ -1187,28 +1195,6 @@ export async function scanFolder(
     if (!current()) {
       throw new Error("LIBRARY_SOURCE_BUSY");
     }
-    if (!folder) {
-      folder = db
-        .insert(folders)
-        .values({
-          path: resolvedPath,
-          displayName: path.basename(resolvedPath),
-        })
-        .returning()
-        .get();
-      if (!folder) {
-        throw new Error("Failed to create folder record");
-      }
-      createdFolderIds.push(folder.id);
-    }
-
-    const folderId = folder.id;
-    db.update(folders)
-      .set({ explicitOnly: false })
-      .where(eq(folders.id, folderId))
-      .run();
-    invalidateFoldersCache();
-
     // Async walk — avoids blocking the main process on large folders.
     // Each directory level yields the event loop via setImmediate to keep the UI responsive.
     const files: string[] = [];
@@ -1271,13 +1257,62 @@ export async function scanFolder(
       scanToken.cancelled = true;
     }
 
+    const directoryMoves =
+      incomplete || !current()
+        ? undefined
+        : await reconcileMovedLibraryFolders(db, files, {
+            current,
+            include: shouldIndex,
+            skipDirectory: isSkippedDirectory,
+            scanRoot: resolvedPath,
+          });
+    if (directoryMoves?.moved.length) {
+      for (const move of directoryMoves.moved) {
+        await unwatchFolder(move.root.path);
+      }
+      folder ??= db
+        .select()
+        .from(folders)
+        .where(eq(folders.path, resolvedPath))
+        .get();
+      folderExisted ||= !!folder;
+    }
+    const eligibleFiles = files.filter(
+      (file) => !directoryMoves?.blocked.has(importPathKey(file))
+    );
+
+    if (!folder) {
+      if (directoryMoves?.blocked.size && eligibleFiles.length === 0) {
+        throw new Error("LIBRARY_SOURCE_BUSY");
+      }
+      folder = db
+        .insert(folders)
+        .values({
+          path: resolvedPath,
+          displayName: path.basename(resolvedPath),
+        })
+        .returning()
+        .get();
+      if (!folder) {
+        throw new Error("Failed to create folder record");
+      }
+      createdFolderIds.push(folder.id);
+    }
+
+    const folderId = folder.id;
+    db.update(folders)
+      .set({ explicitOnly: false })
+      .where(eq(folders.id, folderId))
+      .run();
+    invalidateFoldersCache();
+
     // Auto-discover subdirectories that contain images and create folder records.
     // Walk up from each file's directory to the scan root, creating any missing
     // intermediate folder records with proper parentId linkage.
     const dirToFolderId = new Map<string, number>();
     dirToFolderId.set(resolvedPath, folderId);
 
-    for (const f of scanToken.cancelled ? [] : files) {
+    for (const f of scanToken.cancelled ? [] : eligibleFiles) {
       let dir = path.dirname(f);
 
       // Collect missing ancestor directories (bottom-up)
@@ -1335,18 +1370,25 @@ export async function scanFolder(
     let scanned = 0;
     let skipped = 0;
     let failed = 0;
-    let moved = 0;
+    let moved =
+      directoryMoves?.moved.reduce(
+        (total, entry) => total + entry.files.length,
+        0
+      ) ?? 0;
     let updated = 0;
     let sourceChanges = 0;
     let missing = 0;
     let offline = 0;
     let inaccessible = 0;
-    const movePlan = await planLibraryMoves(db, files, current, {
+    const movePlan = await planLibraryMoves(db, eligibleFiles, current, {
       include: shouldIndex,
       skipDirectory: (directory) =>
         SKIP_PATTERNS.some((pattern) => pattern.test(directory)),
       scan: { folderPath: resolvedPath, complete: !incomplete },
     });
+    for (const key of directoryMoves?.blocked ?? []) {
+      movePlan.unresolved.add(key);
+    }
     sourceChanges += movePlan.candidatesChanged ? 1 : 0;
     if (
       !incomplete &&
@@ -1797,6 +1839,12 @@ export async function scanFolder(
         .run();
     }
 
+    if (!incomplete && current()) {
+      for (const directory of dirToFolderId.keys()) {
+        await rememberLibraryDirectory(db, directory, current);
+      }
+    }
+
     // 重新加载文件夹匹配器缓存
     reloadFolderMatcher();
 
@@ -2012,19 +2060,40 @@ function queueWatcherAdd(context: WatcherContext, filePath: string): void {
         if (!active.length) {
           return;
         }
+        const files = active.map((item) => item.filePath);
+        const current = () =>
+          active.some((item) => isCurrentWatcher(item.context));
+        const directories = await reconcileMovedLibraryFolders(
+          active[0].context.db,
+          files,
+          {
+            current,
+            include: shouldIndex,
+            skipDirectory: isSkippedDirectory,
+          }
+        );
+        for (const move of directories?.moved ?? []) {
+          await unwatchFolder(move.root.path);
+        }
+        if (directories?.moved.length) {
+          active[0].context.onChange?.(null, "update");
+        }
         const plan = await planWatchedLibraryMoves(
           active[0].context.db,
-          active.map((item) => item.filePath),
-          () => active.some((item) => isCurrentWatcher(item.context)),
+          files.filter(
+            (file) => !directories?.blocked.has(importPathKey(file))
+          ),
+          current,
           shouldIndex,
-          (directory) =>
-            SKIP_PATTERNS.some((pattern) => pattern.test(directory))
+          isSkippedDirectory
         );
         if (plan.candidatesChanged) {
           active[0].context.onChange?.(null, "status");
         }
         for (const item of active) {
-          await applyWatcherAdd(item.context, item.filePath, plan);
+          if (!directories?.blocked.has(importPathKey(item.filePath))) {
+            await applyWatcherAdd(item.context, item.filePath, plan);
+          }
         }
       })
       .catch((err: unknown) => {

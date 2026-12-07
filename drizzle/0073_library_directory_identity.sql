@@ -1,0 +1,1 @@
+ALTER TABLE `folders` ADD `source_directory_identity` text;

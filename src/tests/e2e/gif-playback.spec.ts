@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect } from "@playwright/test";
 import sharp from "sharp";
 import { waitForHomeWindow } from "./helpers/home-window";
@@ -11,8 +12,11 @@ test("GIF card preview and controlled lightbox fit the window size matrix", asyn
   test.setTimeout(120_000);
   const root = createTestRuntime("gif-playback");
   const folder = path.join(root, "images");
+  const parent = path.join(root, "library");
+  const movedFolder = path.join(parent, "images");
   const profile = path.join(root, "profile");
   fs.mkdirSync(folder);
+  fs.mkdirSync(parent);
   const side = 32;
   const data = Buffer.alloc(side ** 2 * 3 * 2);
   for (let pixel = 0; pixel < side ** 2; pixel++) {
@@ -48,6 +52,19 @@ test("GIF card preview and controlled lightbox fit the window size matrix", asyn
         canceled: false,
         filePaths: [target],
       });
+    }, parent);
+    await page
+      .getByRole("button", { name: "添加文件夹", exact: true })
+      .first()
+      .click();
+    await expect(
+      page.getByRole("treeitem", { name: parent, exact: true })
+    ).toBeVisible();
+    await app.evaluate(({ dialog }, target) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [target],
+      });
     }, folder);
     await page
       .getByRole("button", { name: "添加文件夹", exact: true })
@@ -55,6 +72,57 @@ test("GIF card preview and controlled lightbox fit the window size matrix", asyn
       .click();
     const cards = page.locator('main [data-photo-id][role="option"]');
     await expect(cards).toHaveCount(2, { timeout: 60_000 });
+    const original = page.getByRole("treeitem", { name: folder, exact: true });
+    await original.click();
+    const ids = await cards.evaluateAll((items) =>
+      items.map((item) => item.getAttribute("data-photo-id"))
+    );
+    const folderId = await original.getAttribute("data-folder-id");
+    const db = new DatabaseSync(
+      path.join(profile, "data", "ai-image-manager.db"),
+      { readOnly: true }
+    );
+    try {
+      await expect
+        .poll(
+          () =>
+            db
+              .prepare(
+                "SELECT count(*) AS count FROM photos WHERE source_hash IS NOT NULL AND source_hash_file_revision=file_revision"
+              )
+              .get()?.count,
+          { timeout: 30_000 }
+        )
+        .toBe(2);
+      fs.renameSync(folder, movedFolder);
+      await expect(
+        page.getByRole("treeitem", { name: movedFolder, exact: true })
+      ).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
+      await expect(original).toHaveCount(0);
+      await expect(
+        page.getByRole("treeitem", { name: movedFolder, exact: true })
+      ).toHaveAttribute("data-folder-id", folderId ?? "");
+      await expect
+        .poll(
+          () =>
+            db
+              .prepare(
+                "SELECT count(*) AS count FROM photos WHERE deleted_at IS NULL"
+              )
+              .get()?.count
+        )
+        .toBe(2);
+      await expect
+        .poll(() =>
+          cards.evaluateAll((items) =>
+            items.map((item) => item.getAttribute("data-photo-id"))
+          )
+        )
+        .toEqual(ids);
+      await expect(cards.getByText("来源离线", { exact: true })).toHaveCount(0);
+    } finally {
+      db.close();
+    }
     await expect(cards.first().getByText(GIF_BADGE)).toBeVisible();
     const hoverImage = cards.locator('img[aria-hidden="true"][src*="/image?"]');
     await expect(hoverImage).toHaveCount(0);

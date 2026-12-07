@@ -103,6 +103,8 @@ i18n.use(initReactI18next).init({
           errors: {
             RELINK_EXPIRED: "预览已过期，请重新检查新位置。",
             RELINK_STALE: "文件或记录已变化，请重新检查。",
+            RELINK_MERGE_CONFLICT:
+              "无法安全合并。目标中的照片、文件夹或关联数据与原记录存在冲突。",
             RELINK_CONFLICT: "路径存在冲突，请选择其他位置。",
             RELINK_BUSY: "请等待当前导入或关联任务完成。",
             LIBRARY_TASK_BUSY: "已有来源任务正在运行，请查看任务进度。",
@@ -178,6 +180,8 @@ i18n.use(initReactI18next).init({
           relink: "选择新位置",
           relinkDescription:
             "检查新位置的匹配结果，确认后更新图库中的文件位置。",
+          relinkMerge:
+            "确认后将合并 {{count}} 条重复索引，保留原照片记录。磁盘文件不会被改动。",
           relinkBlocked: "此位置存在无法解决的冲突，请选择其他位置。",
           relinkUpdated: "已更新 {{count}} 条照片记录。",
           relinkWeak: "确认这个文件对应原照片（内容一致性未验证）",

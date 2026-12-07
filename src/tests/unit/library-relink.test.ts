@@ -37,6 +37,10 @@ const state = vi.hoisted(() => ({
   wake: vi.fn(),
   notify: vi.fn(),
 }));
+vi.mock("@/services/ai-embedder", () => ({
+  deletePhotoVectors: vi.fn(),
+  deleteColorVectors: vi.fn(),
+}));
 vi.mock("@/db", () => ({ getDatabase: () => state.db }));
 vi.mock("@/services/indexer", () => ({
   getSupportedExtensions: () => [".jpg"],
@@ -134,6 +138,106 @@ function expectRelationships() {
   expect(db.select().from(cullSessionPhotos).all().length).toBe(1);
   expect(sqlite.pragma("foreign_key_check")).toEqual([]);
 }
+
+it.each([
+  false,
+  true,
+])("previews a repeated index under a monitored parent (conflicting links: %s)", async (conflict) => {
+  const databasePath = path.join(runtime.root, "relink.db");
+  await sqlite.backup(databasePath);
+  sqlite.close();
+  sqlite = new Database(databasePath);
+  sqlite.pragma("foreign_keys = ON");
+  db = drizzle(sqlite);
+  state.db = db;
+  const parent = path.join(runtime.root, "library");
+  await fs.mkdir(parent);
+  const nested = path.join(parent, "moved");
+  await fs.rename(source, nested);
+  db.insert(folders)
+    .values([
+      { id: 2, path: parent, displayName: "library" },
+      { id: 3, path: nested, displayName: "moved", parentId: 2, photoCount: 1 },
+    ])
+    .run();
+  const original = db.select().from(photos).get();
+  if (!original) {
+    throw new Error("Missing original");
+  }
+  db.insert(photos)
+    .values({
+      ...original,
+      id: 2,
+      path: path.join(nested, "one.jpg"),
+      folderId: 3,
+    })
+    .run();
+  sqlite
+    .prepare(
+      "INSERT INTO photo_view_stats(photo_id,view_count) VALUES(1,3),(2,2)"
+    )
+    .run();
+  db.insert(tags).values({ id: 2, name: "new label" }).run();
+  db.insert(photoTags).values({ photoId: 2, tagId: 2, origin: "manual" }).run();
+  if (conflict) {
+    db.insert(cullSessionPhotos)
+      .values({ sessionId: 1, photoId: 2, status: "kept" })
+      .run();
+    const blocked = await inspectFolderRelink(1, nested);
+    expect(blocked).toMatchObject({
+      canApply: false,
+      duplicateCount: 0,
+      duplicateConflict: true,
+    });
+    await expect(applyLibraryRelink(blocked.token, [])).rejects.toThrow(
+      "RELINK_CONFIRMATION_REQUIRED"
+    );
+    expect(db.select().from(photos).all()).toHaveLength(2);
+    return;
+  }
+  const preview = await inspectFolderRelink(1, nested);
+  expect(preview).toMatchObject({ canApply: true, duplicateCount: 1 });
+  expect(db.select().from(photos).all()).toHaveLength(2);
+  await applyLibraryRelink(preview.token, []);
+  const backups = path.join(runtime.root, "backups");
+  const [backup] = await fs.readdir(backups);
+  const before = new Database(path.join(backups, backup), { readonly: true });
+  try {
+    expect(before.prepare("SELECT COUNT(*) AS n FROM photos").get()).toEqual({
+      n: 2,
+    });
+  } finally {
+    before.close();
+  }
+  expect(db.select().from(photos).all()).toMatchObject([
+    {
+      id: 1,
+      folderId: 1,
+      path: path.join(nested, "one.jpg"),
+      isFavorite: true,
+    },
+  ]);
+  expect(
+    db.select().from(folders).where(eq(folders.id, 1)).get()
+  ).toMatchObject({
+    path: nested,
+    parentId: 2,
+    appearanceColor: "#aa6600",
+  });
+  expect(db.select().from(photoTags).all()).toMatchObject([
+    { photoId: 1, tagId: 1 },
+    { photoId: 1, tagId: 2 },
+  ]);
+  expect(db.select().from(cullSessionPhotos).get()?.photoId).toBe(1);
+  expect(db.select().from(faceVectors).get()?.photoId).toBe(1);
+  expect(
+    sqlite.prepare("SELECT photo_id, view_count FROM photo_view_stats").all()
+  ).toEqual([{ photo_id: 1, view_count: 5 }]);
+  expect(sqlite.pragma("foreign_key_check")).toEqual([]);
+  expect(await fs.readFile(path.join(nested, "one.jpg"), "utf8")).toBe(
+    "original pixels"
+  );
+});
 
 it("relocates a folder atomically while preserving IDs, appearance and relationships", async () => {
   await fs.rename(path.join(source, "one.jpg"), path.join(target, "one.jpg"));

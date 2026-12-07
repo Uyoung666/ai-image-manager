@@ -7,6 +7,7 @@ import { folders, photos } from "@/db/schema";
 import { invalidateFoldersCache } from "@/utils/folder-paths";
 import { registerGalleryCleanup } from "@/utils/gallery-lifecycle";
 import { containsLibraryPath } from "@/utils/library-roots";
+import { deleteColorVectors, deletePhotoVectors } from "./ai-embedder";
 import { registerExplicitPhotoFolder } from "./explicit-library-folders";
 import { FULL_FILE_HASH_VERSION } from "./file-hash";
 import { reloadFolderMatcher } from "./folder-matcher";
@@ -22,7 +23,14 @@ import {
   invalidateLibraryPhotoContent,
   wakeLibraryContentRefresh,
 } from "./library-content-refresh";
+import { libraryFolderParent } from "./library-folder-moves";
 import { hashLibraryFile, libraryPhotoPathEquals } from "./library-moves";
+import {
+  backupDuplicateRelink,
+  type DuplicateRelink,
+  inspectDuplicateRelink,
+  mergeDuplicateRelink,
+} from "./library-relink-duplicates";
 import {
   getLibraryRootPaths,
   inspectLibraryPath,
@@ -31,7 +39,10 @@ import {
   withLibrarySourcesPaused,
 } from "./library-source";
 import { resolveProjectRelativePath } from "./shooting-project-files";
-import { preserveRelinkThumbnail } from "./thumbnailer";
+import {
+  discardRelinkThumbnails,
+  preserveRelinkThumbnail,
+} from "./thumbnailer";
 
 type Db = ReturnType<typeof getDatabase>;
 type Photo = typeof photos.$inferSelect;
@@ -79,6 +90,8 @@ interface Candidate {
 interface Inspection {
   candidates: Candidate[];
   db: Db;
+  duplicateConflict?: boolean;
+  duplicates?: DuplicateRelink;
   expiresAt: number;
   folder?: { root: Folder; descendants: Folder[]; newPath: string };
 }
@@ -148,12 +161,13 @@ async function inspectCandidate(
   photo: Photo,
   newPath: string,
   targetRoot: string,
-  work?: RelinkWork
+  work?: RelinkWork,
+  duplicateId?: number
 ): Promise<Candidate> {
   checkWork(work);
   const base = { photo, newPath };
   const owner = targetOwner(db, newPath);
-  if (owner !== undefined && owner !== photo.id) {
+  if (owner !== undefined && owner !== photo.id && owner !== duplicateId) {
     return { ...base, status: "conflict" };
   }
   const old = await inspectLibraryPath(
@@ -201,8 +215,13 @@ async function inspectCandidate(
   }
 }
 
-function canApplyInspection({ candidates, folder }: Inspection): boolean {
+function canApplyInspection({
+  candidates,
+  folder,
+  duplicateConflict,
+}: Inspection): boolean {
   return (
+    !duplicateConflict &&
     candidates.some(
       ({ status }) => status === "matched" || status === "unverified"
     ) &&
@@ -257,6 +276,8 @@ function inspectionPage(
     total: visible.length,
     expiresAt: inspection.expiresAt,
     canApply: canApplyInspection(inspection),
+    ...(inspection.duplicateConflict ? { duplicateConflict: true } : {}),
+    duplicateCount: inspection.duplicates?.photos.length ?? 0,
     unverifiedPhotoIds: inspection.candidates
       .filter(({ status }) => status === "unverified")
       .map(({ photo }) => photo.id),
@@ -347,16 +368,11 @@ function folderConflict(db: Db, oldRoot: string, newRoot: string): boolean {
   ) {
     return true;
   }
-  return db
-    .select({ path: folders.path })
-    .from(folders)
-    .all()
-    .some(
-      (folder) =>
-        !containsLibraryPath(oldRoot, folder.path) &&
-        (containsLibraryPath(folder.path, newRoot) ||
-          containsLibraryPath(newRoot, folder.path))
-    );
+  const catalogue = db.select({ path: folders.path }).from(folders).all();
+  return (
+    !catalogue.some((folder) => path.relative(folder.path, newRoot) === "") &&
+    catalogue.some((folder) => containsLibraryPath(newRoot, folder.path))
+  );
 }
 
 export async function inspectFolderRelink(
@@ -371,6 +387,17 @@ export async function inspectFolderRelink(
   }
   const newPath = await fs.realpath(selectedPath);
   if (folderConflict(db, root.path, newPath)) {
+    throw new Error("RELINK_CONFLICT");
+  }
+  const indexedTarget = db
+    .select({ path: folders.path })
+    .from(folders)
+    .all()
+    .some((folder) => path.relative(folder.path, newPath) === "");
+  if (
+    indexedTarget &&
+    (await inspectLibraryPath(root.path, root.path)).status !== "offline"
+  ) {
     throw new Error("RELINK_CONFLICT");
   }
   const descendants = db
@@ -407,14 +434,16 @@ export async function inspectFolderRelink(
     }
     for (const photo of batch) {
       checkWork(work);
+      const newFile = path.join(newPath, path.relative(root.path, photo.path));
       candidates.push(
         await inspectCandidate(
           db,
           roots,
           photo,
-          path.join(newPath, path.relative(root.path, photo.path)),
+          newFile,
           newPath,
-          work
+          work,
+          indexedTarget ? targetOwner(db, newFile) : undefined
         )
       );
       cursor = photo.id;
@@ -427,9 +456,14 @@ export async function inspectFolderRelink(
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
   checkWork(work);
+  const duplicates = indexedTarget
+    ? inspectDuplicateRelink(db, root, descendants, newPath, candidates)
+    : undefined;
   return rememberInspection({
     db,
     candidates,
+    duplicateConflict: indexedTarget && !duplicates,
+    duplicates,
     folder: { root, descendants, newPath },
     expiresAt: Date.now() + EXPIRATION_MS,
   });
@@ -444,7 +478,11 @@ function sameEvidence(before?: FileEvidence, after?: FileEvidence): boolean {
   );
 }
 
-function ensureCurrent(db: Db, candidate: Candidate): void {
+function ensureCurrent(
+  db: Db,
+  candidate: Candidate,
+  duplicateId?: number
+): void {
   const { photo, newPath } = candidate;
   const current = db.select().from(photos).where(eq(photos.id, photo.id)).get();
   const owner = targetOwner(db, newPath);
@@ -454,7 +492,9 @@ function ensureCurrent(db: Db, candidate: Candidate): void {
     current.fileRevision !== photo.fileRevision ||
     current.contentRevision !== photo.contentRevision ||
     current.deletedAt !== photo.deletedAt ||
-    (owner !== undefined && owner !== photo.id)
+    (duplicateId === undefined
+      ? owner !== undefined && owner !== photo.id
+      : owner !== duplicateId)
   ) {
     throw new Error("RELINK_STALE");
   }
@@ -554,6 +594,7 @@ function relocateFolder(
   ) {
     throw new Error("RELINK_STALE");
   }
+  const parentId = libraryFolderParent(db, folder.newPath);
   for (const old of folder.descendants) {
     db.update(folders)
       .set({
@@ -561,7 +602,9 @@ function relocateFolder(
           folder.newPath,
           path.relative(folder.root.path, old.path)
         ),
-        ...(old.id === folder.root.id ? { parentId: null } : {}),
+        ...(old.id === folder.root.id
+          ? { parentId, sourceDirectoryIdentity: null }
+          : {}),
         sourceStatus: "unverified",
         isWatching: false,
         watcherStartedAt: null,
@@ -626,6 +669,123 @@ export function captureLibraryRelink(token: string) {
   };
 }
 
+function mergeConfirmedDuplicates(
+  db: Db,
+  folder: NonNullable<Inspection["folder"]>,
+  candidates: Candidate[],
+  duplicates: DuplicateRelink
+) {
+  const current = inspectDuplicateRelink(
+    db,
+    folder.root,
+    folder.descendants,
+    folder.newPath,
+    candidates
+  );
+  const expectedPhotos = new Map(
+    duplicates.photos.map(({ original, duplicate }) => [original.id, duplicate])
+  );
+  const expectedFolders = new Map(
+    duplicates.folders.map(({ original, duplicate }) => [
+      original.id,
+      duplicate.id,
+    ])
+  );
+  if (
+    !current ||
+    current.photos.some(({ original, duplicate }) => {
+      const expected = expectedPhotos.get(original.id);
+      return (
+        expected?.id !== duplicate.id ||
+        expected.fileRevision !== duplicate.fileRevision
+      );
+    }) ||
+    current.folders.some(
+      ({ original, duplicate }) =>
+        expectedFolders.get(original.id) !== duplicate.id
+    )
+  ) {
+    throw new Error("RELINK_STALE");
+  }
+  mergeDuplicateRelink(db, current);
+}
+
+function commitRelink(
+  { db, folder, candidates, duplicates }: Inspection,
+  duplicateIds: Map<number, number>,
+  previews: Map<number, string>
+) {
+  db.transaction(() => {
+    for (const candidate of candidates) {
+      ensureCurrent(db, candidate, duplicateIds.get(candidate.photo.id));
+    }
+    if (folder) {
+      if (duplicates) {
+        mergeConfirmedDuplicates(db, folder, candidates, duplicates);
+      } else if (
+        db
+          .select({ path: folders.path })
+          .from(folders)
+          .all()
+          .some((row) => path.relative(row.path, folder.newPath) === "")
+      ) {
+        throw new Error("RELINK_STALE");
+      }
+      relocateFolder(db, folder, candidates);
+    }
+    for (const candidate of candidates) {
+      const nextFolder = folder
+        ? candidate.photo.folderId
+        : registerExplicitPhotoFolder(candidate.newPath);
+      updateCandidate(
+        db,
+        candidate,
+        nextFolder,
+        previews.get(candidate.photo.id)
+      );
+      if (!folder) {
+        updateRelocatedCounts(db, candidate.photo.folderId, nextFolder);
+      }
+    }
+  });
+}
+
+async function validateRelinkCandidates(
+  { db, candidates, folder }: Inspection,
+  roots: readonly string[],
+  duplicateIds: Map<number, number>,
+  work?: RelinkWork
+) {
+  let processed = 0;
+  work?.onProgress?.({
+    processed,
+    total: candidates.length,
+    phase: "validating",
+  });
+  for (const previous of candidates) {
+    const checked = await inspectCandidate(
+      db,
+      roots,
+      previous.photo,
+      previous.newPath,
+      folder?.newPath ?? path.dirname(previous.newPath),
+      work,
+      duplicateIds.get(previous.photo.id)
+    );
+    work?.onProgress?.({
+      processed: ++processed,
+      total: candidates.length,
+      phase: "validating",
+    });
+    if (
+      checked.status !== previous.status ||
+      !sameEvidence(previous.evidence, checked.evidence)
+    ) {
+      throw new Error("RELINK_STALE");
+    }
+  }
+}
+
 export async function applyLibraryRelink(
   token: string,
   confirmedPhotoIds: number[],
@@ -637,7 +797,13 @@ export async function applyLibraryRelink(
   if (inspection.db !== getDatabase()) {
     throw new Error("RELINK_STALE");
   }
-  const { db, folder, candidates } = inspection;
+  const { db, folder, candidates, duplicates } = inspection;
+  const duplicateIds = new Map(
+    duplicates?.photos.map(({ original, duplicate }) => [
+      original.id,
+      duplicate.id,
+    ])
+  );
   if (applying || (folder && (isImportQueueBusy() || isIndexing()))) {
     throw new Error("RELINK_BUSY");
   }
@@ -659,35 +825,12 @@ export async function applyLibraryRelink(
         ? [folder.root.path, folder.newPath]
         : candidates.flatMap(({ photo, newPath }) => [photo.path, newPath]),
       async () => {
+        if (duplicates && folder) {
+          await backupDuplicateRelink(db);
+        }
         const roots = getLibraryRootPaths(db);
         const previews = await preserveMatchedPreviews(candidates, work);
-        let processed = 0;
-        work?.onProgress?.({
-          processed,
-          total: candidates.length,
-          phase: "validating",
-        });
-        for (const previous of candidates) {
-          const checked = await inspectCandidate(
-            db,
-            roots,
-            previous.photo,
-            previous.newPath,
-            folder?.newPath ?? path.dirname(previous.newPath),
-            work
-          );
-          work?.onProgress?.({
-            processed: ++processed,
-            total: candidates.length,
-            phase: "validating",
-          });
-          if (
-            checked.status !== previous.status ||
-            !sameEvidence(previous.evidence, checked.evidence)
-          ) {
-            throw new Error("RELINK_STALE");
-          }
-        }
+        await validateRelinkCandidates(inspection, roots, duplicateIds, work);
         checkWork(work);
         if (db !== getDatabase()) {
           throw new Error("RELINK_STALE");
@@ -699,6 +842,14 @@ export async function applyLibraryRelink(
           await unwatchFolder(folder.root.path);
           detachedWatcher = true;
         }
+        if (
+          duplicates &&
+          folder &&
+          (await inspectLibraryPath(folder.root.path, folder.root.path))
+            .status !== "offline"
+        ) {
+          throw new Error("RELINK_STALE");
+        }
         checkWork(work);
         if (db !== getDatabase()) {
           throw new Error("RELINK_STALE");
@@ -708,32 +859,26 @@ export async function applyLibraryRelink(
           total: candidates.length,
           phase: "saving",
         });
-        db.transaction(() => {
-          for (const candidate of candidates) {
-            ensureCurrent(db, candidate);
-          }
-          if (folder) {
-            relocateFolder(db, folder, candidates);
-          }
-          for (const candidate of candidates) {
-            const nextFolder = folder
-              ? candidate.photo.folderId
-              : registerExplicitPhotoFolder(candidate.newPath);
-            updateCandidate(
-              db,
-              candidate,
-              nextFolder,
-              previews.get(candidate.photo.id)
-            );
-            if (!folder) {
-              updateRelocatedCounts(db, candidate.photo.folderId, nextFolder);
-            }
-          }
-        });
+        commitRelink(inspection, duplicateIds, previews);
         committed = true;
       }
     );
     inspections.delete(token);
+    if (duplicates) {
+      const removed = [...duplicateIds.values()];
+      await Promise.allSettled([
+        deletePhotoVectors(removed),
+        deleteColorVectors(removed),
+        discardRelinkThumbnails(
+          duplicates.photos.flatMap(({ original, duplicate }) => [
+            original.thumbnailPath,
+            original.duelPreviewPath,
+            duplicate.thumbnailPath,
+            duplicate.duelPreviewPath,
+          ])
+        ),
+      ]);
+    }
     reloadFolderMatcher();
     invalidateFoldersCache();
     notifyLibraryChange(null, "update");

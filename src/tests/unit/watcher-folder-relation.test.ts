@@ -64,6 +64,7 @@ vi.mock("@/services/dedup-service", () => ({
 vi.mock("@/services/thumbnailer", () => ({
   getThumbnailSize: () => 512,
   generateThumbnail: state.thumbnail,
+  preserveRelinkThumbnail: async () => undefined,
   deletePhotoThumbnails: () => undefined,
 }));
 vi.mock("@/services/raw-preview", () => ({ isRawFile: () => false }));
@@ -164,6 +165,78 @@ it("shares recursive roots and publishes readiness only after ready", () => {
   ).toEqual({ value: 1 });
   indexer.watchFolder(path.join(root, "A"), vi.fn());
   expect(state.watchers).toHaveLength(1);
+});
+
+it.each([
+  "watcher",
+  "startup",
+  "direct scan",
+])("moves an indexed standalone directory under an indexed parent through %s", async (entry) => {
+  const standalone = path.join(root, "independent");
+  const parent = path.join(root, "destination");
+  fs.mkdirSync(standalone);
+  fs.mkdirSync(parent);
+  // Use a sibling of both sources for the fixture's catalogue root.
+  sqlite.prepare("DELETE FROM photos").run();
+  sqlite.prepare("DELETE FROM folders").run();
+  fs.copyFileSync(
+    path.join(root, "A/photo.jpg"),
+    path.join(standalone, "photo.jpg")
+  );
+  const source = await indexer.scanFolder(standalone);
+  const destination = await indexer.scanFolder(parent);
+  const photoId = await verifyFixtureFingerprint();
+  if (entry === "startup") {
+    sqlite
+      .prepare("UPDATE folders SET source_directory_identity=NULL WHERE id=?")
+      .run(source.folderId);
+  }
+  const changed = vi.fn();
+  if (entry === "watcher") {
+    indexer.startWatching(changed);
+  }
+  const next = path.join(parent, "renamed");
+  const nextFile = path.join(next, "photo.jpg");
+  fs.renameSync(standalone, next);
+  state.thumbnail.mockClear();
+  if (entry === "watcher") {
+    state.watchers
+      .find((watcher) => watcher.folderPath === parent)
+      ?.emit("add", nextFile);
+    await vi.waitFor(() =>
+      expect(changed).toHaveBeenCalledWith(null, "update")
+    );
+    expect(
+      state.watchers.find((watcher) => watcher.folderPath === standalone)?.close
+    ).toHaveBeenCalled();
+  } else {
+    const result = await indexer.scanFolder(
+      entry === "startup" ? parent : next
+    );
+    expect(result).toMatchObject({ moved: 1, newPhotoIds: [] });
+  }
+  expect(
+    sqlite
+      .prepare("SELECT id, parent_id, source_status FROM folders WHERE path=?")
+      .get(next)
+  ).toEqual({
+    id: source.folderId,
+    parent_id: destination.folderId,
+    source_status: "available",
+  });
+  expect(
+    sqlite
+      .prepare("SELECT id, path, folder_id, source_status FROM photos")
+      .all()
+  ).toEqual([
+    {
+      id: photoId,
+      path: nextFile,
+      folder_id: source.folderId,
+      source_status: "available",
+    },
+  ]);
+  expect(state.thumbnail).not.toHaveBeenCalled();
 });
 
 it("background scans find offline deep additions without reprocessing existing photos", async () => {

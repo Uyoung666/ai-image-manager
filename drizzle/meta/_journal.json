@@ -512,6 +512,13 @@
       "when": 1796604670808,
       "tag": "0072_gif_animation",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "6",
+      "when": 1796652849848,
+      "tag": "0073_library_directory_identity",
+      "breakpoints": true
     }
   ]
 }

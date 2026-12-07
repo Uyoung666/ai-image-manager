@@ -57,6 +57,13 @@ export function LibraryRelinkPreview({
     >
       <h3 className="font-medium text-sm">{t("libraryReliability.relink")}</h3>
       <p>{t("libraryReliability.relinkDescription")}</p>
+      {(preview.duplicateCount ?? 0) > 0 && (
+        <p>
+          {t("libraryReliability.relinkMerge", {
+            count: preview.duplicateCount,
+          })}
+        </p>
+      )}
       {expired && onRetry && (
         <Button disabled={busy} onClick={onRetry} variant="outline">
           {t("libraryReliability.retryLocation")}
@@ -69,7 +76,11 @@ export function LibraryRelinkPreview({
       )}
       {!preview.canApply && (
         <p className="text-destructive" role="alert">
-          {t("libraryReliability.relinkBlocked")}
+          {t(
+            preview.duplicateConflict
+              ? "libraryReliability.errors.RELINK_MERGE_CONFLICT"
+              : "libraryReliability.relinkBlocked"
+          )}
         </p>
       )}
       <div className="flex flex-wrap gap-2">
