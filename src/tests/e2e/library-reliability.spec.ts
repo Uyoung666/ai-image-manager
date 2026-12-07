@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { type ElectronApplication, expect, type Page } from "@playwright/test";
 import electronPath from "electron";
 import sharp from "sharp";
@@ -23,6 +24,171 @@ const LIBRARY_ATTENTION = /photos have disconnected sources/;
 const REMOVE_MISSING = "Remove missing record";
 const CACHE_CLEARED = /^Cleared [1-9]\d* cached files and freed /;
 const REVIEW_NOT_READY = /photos are not ready/;
+const MATCHED_GIFS = "查看已匹配的 9 张照片";
+
+test("keeps relink actions on the card in both preview states", async () => {
+  test.setTimeout(90_000);
+  const root = createTestRuntime("relink-preview");
+  const profile = path.join(root, "profile");
+  const parent = path.join(root, "dev数据");
+  const original = path.join(root, "GIF 测试素材");
+  const destination = path.join(parent, "GIF 测试素材");
+  fs.mkdirSync(destination, { recursive: true });
+  const { ELECTRON_RUN_AS_NODE: _runAsNode, ...env } = process.env;
+  const app = await launchTestApp(root, {
+    args: ["--e2e", "--lang=zh-CN", path.resolve(".")],
+    env: {
+      ...env,
+      CI: "e2e",
+      AI_IMAGE_MANAGER_E2E_USER_DATA_DIR: profile,
+      AI_IMAGE_MANAGER_USER_DATA_DIR: profile,
+    },
+  });
+  try {
+    const page = await waitForHomeWindow(app);
+    const bytes = await sharp({
+      create: { width: 16, height: 16, channels: 3, background: "#387f99" },
+    })
+      .gif()
+      .toBuffer();
+    const hash = createHash("sha256").update(bytes).digest("hex");
+    const db = new DatabaseSync(
+      path.join(profile, "data", "ai-image-manager.db")
+    );
+    try {
+      const folder = db.prepare(`
+        INSERT INTO folders(id,path,display_name,parent_id,photo_count,created_at,explicit_only,source_status)
+        VALUES(?,?,?,?,?,1,1,?)
+      `);
+      folder.run(1, original, "GIF 测试素材", null, 9, "offline");
+      folder.run(2, parent, "dev数据", null, 0, "available");
+      folder.run(3, destination, "GIF 测试素材", 2, 9, "available");
+      const photo = db.prepare(`
+        INSERT INTO photos(path,filename,folder_id,created_at,file_size,source_size,source_hash,source_hash_version,source_hash_file_revision,source_status)
+        VALUES(?,?,?,1,?,?,?,'sha256-full-v1',0,?)
+      `);
+      for (const [index, title] of [
+        "透明转圈图标",
+        "猫咪表情",
+        "奔马摄影",
+        "牛顿摆",
+        "单摆示意图",
+        "风暴云延时",
+        "分形生成",
+        "地球自转",
+        "单帧对照",
+      ].entries()) {
+        const name = `${String(index + 1).padStart(2, "0")}_${title}.gif`;
+        const target = path.join(destination, name);
+        fs.writeFileSync(target, bytes);
+        photo.run(
+          path.join(original, name),
+          name,
+          1,
+          bytes.length,
+          bytes.length,
+          hash,
+          "offline"
+        );
+        photo.run(
+          target,
+          name,
+          3,
+          bytes.length,
+          bytes.length,
+          hash,
+          "available"
+        );
+      }
+    } finally {
+      db.close();
+    }
+    await page.evaluate(() => localStorage.setItem("theme", "dark"));
+    await page.reload();
+    await page.waitForFunction(() => Boolean(window.__e2eNavigate));
+    await page.evaluate(() => window.__e2eNavigate?.("/settings/plugins"));
+    const ocean = page
+      .locator('[data-plugin-card-id="com.uyoung.theme.ascii-ocean"]')
+      .getByRole("checkbox");
+    await ocean.locator("..").click();
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-ascii-ocean",
+      "active"
+    );
+    await page.evaluate(() => window.__e2eNavigate?.("/settings/library"));
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [file],
+      });
+    }, destination);
+    await page.getByRole("button", { name: "选择新位置", exact: true }).click();
+    const card = page.getByRole("region", { name: "选择新位置", exact: true });
+    const toggle = card.getByRole("button", { name: MATCHED_GIFS });
+    const scroll = card.getByRole("region");
+    const apply = card.getByRole("button", {
+      name: "更新图库位置",
+      exact: true,
+    });
+    await expect(apply).toBeEnabled();
+    for (const size of [...SIZES.slice(0, 3), { width: 1440, height: 1000 }]) {
+      await app.evaluate(({ BrowserWindow }, bounds) => {
+        BrowserWindow.getAllWindows()[0].setContentSize(
+          bounds.width,
+          bounds.height
+        );
+      }, size);
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(apply).toBeInViewport({ ratio: 1 });
+      await expectViewportBounds(page);
+      if (size.width === 1440) {
+        await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, {
+          timeout: 15_000,
+        });
+        await expect(card).toBeInViewport({ ratio: 1 });
+        await captureWindow(app, "relink-collapsed.png");
+      }
+      await toggle.click();
+      await expect(apply).toBeInViewport({ ratio: 1 });
+      await expectViewportBounds(page);
+      expect(
+        await card.evaluate((element) => {
+          const content = element.querySelector("section");
+          const actions = element.querySelector("footer");
+          return Boolean(
+            content &&
+              actions &&
+              content.getBoundingClientRect().bottom <=
+                actions.getBoundingClientRect().top &&
+              getComputedStyle(actions).backgroundColor === "rgba(0, 0, 0, 0)"
+          );
+        })
+      ).toBe(true);
+      await scroll.focus();
+      await page.keyboard.press("End");
+      await expect
+        .poll(() => scroll.evaluate((element) => element.scrollTop))
+        .toBeGreaterThan(0);
+      await expect(apply).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press("Home");
+      await expect
+        .poll(() => scroll.evaluate((element) => element.scrollTop))
+        .toBe(0);
+      await scroll.blur();
+      if (size.width === 1440) {
+        await page.mouse.move(0, 0);
+        await expect(card).toBeInViewport({ ratio: 1 });
+        await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, {
+          timeout: 15_000,
+        });
+        await captureWindow(app, "relink-expanded.png");
+      }
+      await toggle.click();
+    }
+  } finally {
+    await app.close();
+  }
+});
 
 function stageHistoricalMigrations(root: string): string {
   const target = path.join(root, "historical-migrations");
