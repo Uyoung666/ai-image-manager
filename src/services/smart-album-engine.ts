@@ -292,6 +292,16 @@ function evaluateRule(rule: SmartRule): number[] {
     }
 
     case "fileFormat": {
+      if (rule.value === "animated-gif") {
+        return db
+          .select({ id: photos.id })
+          .from(photos)
+          .where(
+            sql`${photos.format} = 'gif' AND ${photos.animationFrameCount} > 1`
+          )
+          .all()
+          .map(({ id }) => id);
+      }
       // Match format column or filename extension; "raw" matches all RAW formats
       if (rule.value.toLowerCase() === "raw") {
         const patterns = RAW_EXTENSIONS.map((ext) => `%.${ext}`);

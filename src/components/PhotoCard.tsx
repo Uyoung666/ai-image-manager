@@ -20,6 +20,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useGifHover } from "@/hooks/use-gif-hover";
 import { useGalleryThumbnail } from "@/hooks/useGalleryThumbnail";
 import type { LibraryPhotoStatus } from "@/types/library-reliability";
 import type { SearchMatch } from "@/types/photo";
@@ -30,6 +31,7 @@ import {
   previewRepairVersion,
   toGalleryThumbnailUrl,
   toLocalMediaUrl,
+  toOriginalMediaUrl,
 } from "@/utils/local-media-url";
 import { RecentlyViewedBadge } from "./RecentlyViewedBadge";
 
@@ -69,6 +71,8 @@ export function getFaceOverlayStyle(
 }
 
 interface PhotoCardProps extends LibraryPhotoStatus {
+  animationDurationMs?: number | null;
+  animationFrameCount?: number | null;
   deleting?: boolean;
   disableDrag?: boolean;
   dominantColors?: string | null;
@@ -76,6 +80,7 @@ interface PhotoCardProps extends LibraryPhotoStatus {
   faceOverlays?: FaceOverlay[];
   faceOverlaysVisible?: boolean;
   filename: string;
+  fileSize?: number;
   getDragIds?: (id: number) => number[];
   height: number;
   id: number;
@@ -114,6 +119,7 @@ interface PhotoCardImageProps {
   filename: string;
   hasThumbnail: boolean;
   height: number;
+  hiddenByAnimation?: boolean;
   loading: "eager" | "lazy";
   onDisplayed?: () => void;
   onError: () => void;
@@ -197,6 +203,7 @@ function PhotoCardImage({
   draggable,
   filename,
   hasThumbnail,
+  hiddenByAnimation,
   height,
   loading,
   onError,
@@ -253,7 +260,7 @@ function PhotoCardImage({
     // biome-ignore lint/a11y/noNoninteractiveElementInteractions: image load state controls the thumbnail reveal transition
     <img
       alt={filename}
-      className={`h-full w-full object-cover ${
+      className={`h-full w-full object-cover ${hiddenByAnimation ? "invisible" : ""} ${
         loadState === "cached"
           ? "transition-none"
           : "transition-opacity duration-150 motion-reduce:transition-none"
@@ -279,6 +286,9 @@ function PhotoCardImage({
 }
 
 export const PhotoCard = memo(function PhotoCard({
+  animationDurationMs,
+  animationFrameCount,
+  fileSize,
   id,
   imagePriority = 0,
   requestImage = true,
@@ -322,6 +332,19 @@ export const PhotoCard = memo(function PhotoCard({
   const { t } = useTranslation();
   const sourceUnavailable = isLibrarySourceUnavailable(sourceStatus);
   const disableDrag = preventDrag || sourceUnavailable;
+  const animatedGif = (animationFrameCount ?? 0) > 1;
+  const gifHover = useGifHover(
+    animatedGif ? toOriginalMediaUrl(path, thumbnailVersion) : "",
+    animatedGif &&
+      renderImage &&
+      requestImage &&
+      imageVisible !== false &&
+      !sourceUnavailable &&
+      fileSize !== undefined &&
+      fileSize <= 30 * 1024 ** 2 &&
+      width * height <= 4_000_000 &&
+      width * height * (animationFrameCount ?? 1) <= 100_000_000
+  );
   const [retryCount, setRetryCount] = useState(0);
   const managed = Boolean(toGalleryThumbnailUrl(id, 256));
   const gallery = useGalleryThumbnail({
@@ -671,8 +694,36 @@ export const PhotoCard = memo(function PhotoCard({
       onClick={handleClick}
       onContextMenu={undefined}
       onDoubleClick={handleDoubleClick}
-      onDragStart={disableDrag ? undefined : handleDragStart}
+      onDragStart={
+        disableDrag
+          ? undefined
+          : (event) => {
+              gifHover.stop();
+              handleDragStart(event);
+            }
+      }
       onKeyDown={handleKeyDown}
+      onPointerCancel={animatedGif ? gifHover.stop : undefined}
+      onPointerDown={animatedGif ? gifHover.stop : undefined}
+      onPointerEnter={
+        animatedGif
+          ? (event) => {
+              if (event.buttons === 0) {
+                gifHover.start(event.pointerType);
+              }
+            }
+          : undefined
+      }
+      onPointerLeave={animatedGif ? gifHover.stop : undefined}
+      onPointerUp={
+        animatedGif
+          ? (event) => {
+              if (event.button === 0 && event.buttons === 0) {
+                gifHover.start(event.pointerType);
+              }
+            }
+          : undefined
+      }
       ref={gallery.ref}
       role="option"
       style={{
@@ -686,6 +737,7 @@ export const PhotoCard = memo(function PhotoCard({
         filename={filename}
         hasThumbnail={hasThumbnail}
         height={height}
+        hiddenByAnimation={gifHover.ready}
         key={id}
         loading={loading}
         onDisplayed={managed ? () => gallery.onDisplayed(url) : undefined}
@@ -696,6 +748,33 @@ export const PhotoCard = memo(function PhotoCard({
         url={url}
         width={width}
       />
+
+      {gifHover.src && (
+        <img
+          alt=""
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 size-full object-cover ${gifHover.ready ? "" : "opacity-0"}`}
+          decoding="async"
+          draggable={false}
+          height={height}
+          onError={gifHover.stop}
+          onLoad={gifHover.onLoad}
+          src={gifHover.src}
+          width={width}
+        />
+      )}
+      {animatedGif && (
+        <span
+          aria-label={t("animatedGif")}
+          className={`pointer-events-none absolute top-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] text-white ${searchMatchLabel ? "left-1/2 -translate-x-1/2" : "left-2 group-hover:left-1/2 group-hover:-translate-x-1/2"}`}
+          role="img"
+        >
+          GIF
+          {animationDurationMs && (imageWidth ?? 0) >= 160
+            ? ` · ${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(animationDurationMs / 1000)}s`
+            : ""}
+        </span>
+      )}
 
       {[...(faceOverlay ? [faceOverlay] : []), ...(faceOverlays ?? [])].map(
         (overlay) => (

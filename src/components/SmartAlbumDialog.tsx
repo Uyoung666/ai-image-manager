@@ -740,6 +740,7 @@ export function SmartAlbumDialog({ open, onClose, onCreated }: Props) {
                     onChange={(value) => updateRule(idx, { value })}
                     options={[
                       { label: t("chooseFormat"), value: "" },
+                      { label: t("animatedGif"), value: "animated-gif" },
                       ...FORMATS.map((value) => ({
                         label: value.toUpperCase(),
                         value,

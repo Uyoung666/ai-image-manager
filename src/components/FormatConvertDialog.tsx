@@ -188,6 +188,9 @@ export function FormatConvertDialog({
               >
                 {t("targetFormat")}
               </label>
+              <p className="mb-2 text-muted-foreground text-xs">
+                {t("gifStaticConversion")}
+              </p>
               <div
                 className="grid grid-cols-[repeat(auto-fit,minmax(min(10rem,100%),1fr))] gap-2"
                 id="convert-format"

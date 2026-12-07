@@ -72,6 +72,9 @@ import { Skeleton } from "./ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 interface Photo extends LibraryPhotoStatus {
+  animationDurationMs?: number | null;
+  animationFrameCount?: number | null;
+  animationLoopCount?: number | null;
   dominantColors?: string | null;
   fileDate?: number | null;
   filename: string;
@@ -973,11 +976,14 @@ export function SequenceFocusTray({
                       key={member.id}
                     >
                       <PhotoCard
+                        animationDurationMs={member.animationDurationMs}
+                        animationFrameCount={member.animationFrameCount}
                         disableDrag={disablePhotoDrag}
                         dominantColors={member.dominantColors}
                         faceOverlays={faceOverlayByPhotoId?.get(member.id)}
                         faceOverlaysVisible={faceOverlaysVisible}
                         filename={member.filename}
+                        fileSize={member.fileSize}
                         getDragIds={getDragIds}
                         height={member.height}
                         id={member.id}
@@ -1988,12 +1994,15 @@ export const PhotoGrid = memo(
         }
         const photoCard = (
           <PhotoCard
+            animationDurationMs={photo.animationDurationMs}
+            animationFrameCount={photo.animationFrameCount}
             deleting={deletingIdsRef.current?.has(photo.id)}
             disableDrag={disablePhotoDrag}
             dominantColors={photo.dominantColors}
             faceOverlays={faceOverlayByPhotoId?.get(photo.id)}
             faceOverlaysVisible={faceOverlaysVisible}
             filename={photo.filename}
+            fileSize={photo.fileSize}
             getDragIds={getDragIds}
             height={photo.height}
             id={photo.id}

@@ -32,6 +32,7 @@ import {
 } from "@/actions/lightbox-panel-preferences";
 import { wanderActions } from "@/actions/wander";
 import { GalleryLightboxThumbnail } from "@/components/GalleryLightboxThumbnail";
+import { GifPlaybackControls } from "@/components/GifPlaybackControls";
 import { Copy } from "@/components/icons/copy";
 import { FavoriteIcon as Star } from "@/components/icons/favorite-icon";
 import { FolderOpen } from "@/components/icons/folder-open";
@@ -74,6 +75,7 @@ import {
   useBrowsePrefetch,
   useBrowseTiming,
 } from "@/hooks/use-browse-image";
+import { useGifPlayer } from "@/hooks/use-gif-player";
 import { useLightboxImage } from "@/hooks/use-lightbox-image";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { useHorizontalGalleryWindow } from "@/hooks/useHorizontalGalleryWindow";
@@ -91,6 +93,8 @@ import {
   toGalleryThumbnailUrl,
   toLocalMediaUrl,
 } from "@/utils/local-media-url";
+
+const GIF_EXTENSION = /\.gif$/i;
 
 export interface LightboxPhoto extends LightboxInfoPhoto, LibraryPhotoStatus {
   isFavorite?: boolean | null;
@@ -334,11 +338,36 @@ export const PhotoLightbox = memo(function PhotoLightbox({
   ]);
   const media =
     photo && browseMedia(photo, imageArea, dpr, repairKey === photoKey);
+  const dynamicGif =
+    !sequencePlayback &&
+    Boolean(
+      photo && GIF_EXTENSION.test(photo.path) && photo.animationFrameCount !== 1
+    );
+  const gifUrl =
+    open && dynamicGif && !sourceUnavailable ? media?.original || "" : "";
+  const gifPixels = (photo?.width ?? 0) * (photo?.height ?? 0);
+  const gifWork = gifPixels * (photo?.animationFrameCount ?? 1);
+  const gifAutoAllowed =
+    (photo?.fileSize ?? 0) <= 30 * 1024 ** 2 && gifWork <= 100_000_000;
+  const gifPlayer = useGifPlayer(gifUrl, gifAutoAllowed && !reduceMotion);
+  const toggleGif = gifPlayer.toggle;
+  const useNativeGif = gifPlayer.failed && gifAutoAllowed && !reduceMotion;
+  const staticGif = dynamicGif && !useNativeGif;
+  const fitSource =
+    staticGif && photo
+      ? toGalleryThumbnailUrl(
+          photo.id,
+          1024,
+          "gif-cover",
+          photo.thumbnailVersion,
+          true
+        ) || legacyPreviewUrl
+      : (media?.fit ?? null);
   const fit = useLightboxImage({
     enabled: open && !sequencePlayback && area.width > 0 && area.height > 0,
     photoId: photo?.id,
     retry: sourceKey,
-    src: media?.fit ?? null,
+    src: fitSource,
   });
   const placeholder = useBrowsePlaceholder(
     sequencePlayback || sourceUnavailable ? undefined : photo,
@@ -359,7 +388,8 @@ export const PhotoLightbox = memo(function PhotoLightbox({
           (decodedFitEdge || media.edge) + 1) ||
         (fit.error && !placeholder))
   );
-  const needsOriginal = wantsDetail && media?.original !== media?.fit;
+  const needsOriginal =
+    !staticGif && wantsDetail && media?.original !== media?.fit;
   const originalUrl =
     sequencePlayback && sourceUnavailable && photo
       ? toGalleryThumbnailUrl(photo.id, 1024, "offline", undefined, true) ||
@@ -1022,8 +1052,13 @@ export const PhotoLightbox = memo(function PhotoLightbox({
       if (modalOpen || event.defaultPrevented) {
         return;
       }
+      const gifSlider =
+        event.target instanceof HTMLInputElement &&
+        event.target.type === "range" &&
+        event.target.closest("[data-gif-controls]");
       if (
-        isEditableTarget(event.target) ||
+        (isEditableTarget(event.target) &&
+          !(gifSlider && (event.key === "Escape" || event.key === "Tab"))) ||
         (event.key === " " &&
           ((event.target instanceof HTMLInputElement &&
             event.target.type === "checkbox") ||
@@ -1093,6 +1128,8 @@ export const PhotoLightbox = memo(function PhotoLightbox({
         event.stopImmediatePropagation();
         if (slideshowMode) {
           setPlaying((value) => !value);
+        } else if (gifUrl) {
+          toggleGif();
         } else {
           startSlideshow();
         }
@@ -1134,6 +1171,7 @@ export const PhotoLightbox = memo(function PhotoLightbox({
   }, [
     closeInfoPanel,
     changePanelMode,
+    gifUrl,
     infoVisible,
     isFullscreen,
     moreOpen,
@@ -1149,6 +1187,7 @@ export const PhotoLightbox = memo(function PhotoLightbox({
     startSlideshow,
     thumbnailsVisible,
     toggleFavorite,
+    toggleGif,
     toggleFullscreen,
     toggleInfo,
     toggleThumbnails,
@@ -1246,7 +1285,8 @@ export const PhotoLightbox = memo(function PhotoLightbox({
       dragRef.current ||
       !(
         event.target === event.currentTarget ||
-        event.target instanceof HTMLImageElement
+        event.target instanceof HTMLImageElement ||
+        event.target instanceof HTMLCanvasElement
       )
     ) {
       return;
@@ -1760,7 +1800,8 @@ export const PhotoLightbox = memo(function PhotoLightbox({
           )}
           {frames.map((frame) => {
             const selected = frame.state === visibleFrame;
-            const visible = selected && frame.state.loaded && !imageError;
+            const visible =
+              selected && frame.state.loaded && !imageError && !gifPlayer.ready;
             return (
               <img
                 alt={photo.filename}
@@ -1796,16 +1837,31 @@ export const PhotoLightbox = memo(function PhotoLightbox({
               />
             );
           })}
-          {needsLoading && spinnerRequest === activeImageRequest && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <LoadingSpinner
-                aria-label={t("loading")}
-                data-reduced-motion-keep="spinner"
-                size="lg"
-                variant="overlay"
-              />
-            </div>
+          {gifUrl && (
+            <canvas
+              aria-hidden={!gifPlayer.ready}
+              aria-label={photo.filename}
+              className={`max-h-full max-w-full select-none object-contain ${gifPlayer.ready ? "" : "pointer-events-none opacity-0"}`}
+              data-gif-frame={gifPlayer.ready || undefined}
+              onDoubleClick={toggleZoom}
+              ref={gifPlayer.canvas}
+              role="img"
+              style={imageStyle}
+            />
           )}
+          {gifUrl && <GifPlaybackControls player={gifPlayer} />}
+          {needsLoading &&
+            !gifPlayer.ready &&
+            spinnerRequest === activeImageRequest && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                <LoadingSpinner
+                  aria-label={t("loading")}
+                  data-reduced-motion-keep="spinner"
+                  size="lg"
+                  variant="overlay"
+                />
+              </div>
+            )}
           <LibraryPhotoStatusBadge
             refreshStatus={photo.refreshStatus}
             sourceStatus={photo.sourceStatus}

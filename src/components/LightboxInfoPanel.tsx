@@ -21,6 +21,8 @@ import type { PhotoProvenance } from "@/types/photo-metadata";
 import { getDateLocale } from "@/utils/date-locale";
 
 export interface LightboxInfoPhoto {
+  animationDurationMs?: number | null;
+  animationFrameCount?: number | null;
   fileDate?: number | null;
   filename: string;
   fileSize: number;
@@ -29,6 +31,27 @@ export interface LightboxInfoPhoto {
   id: number;
   path: string;
   width: number;
+}
+
+function GifInfoRows({ photo }: { photo: LightboxInfoPhoto }) {
+  const { t, i18n } = useTranslation();
+  if ((photo.animationFrameCount ?? 0) <= 1) {
+    return null;
+  }
+  return (
+    <>
+      <InfoRow
+        label={t("gifFrames")}
+        value={String(photo.animationFrameCount)}
+      />
+      {photo.animationDurationMs != null && (
+        <InfoRow
+          label={t("gifDuration")}
+          value={`${(photo.animationDurationMs / 1000).toLocaleString(i18n.language, { maximumFractionDigits: 2 })} s`}
+        />
+      )}
+    </>
+  );
 }
 
 interface ExifData {
@@ -298,6 +321,7 @@ export function LightboxInfoPanel({
         <InfoSection title={t("photoInfo")}>
           <InfoRow label={t("fileName")} value={photo.filename} />
           {photo.format && <InfoRow label={t("format")} value={photo.format} />}
+          <GifInfoRows photo={photo} />
           <InfoRow
             label={t("dimensions")}
             value={`${photo.width} × ${photo.height}`}

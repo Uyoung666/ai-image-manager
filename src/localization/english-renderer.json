@@ -1,4 +1,15 @@
 {
+  "animatedGif": "Animated GIF",
+  "gifHoverSetting": "Play GIFs on hover",
+  "gifAutoplaySetting": "Play GIFs when opened",
+  "gifLoopSetting": "Loop GIF playback",
+  "gifPlay": "Play GIF",
+  "gifPause": "Pause GIF",
+  "gifProgress": "GIF playback position",
+  "gifStaticConversion": "Converting an animated GIF to one of these formats keeps only the first frame.",
+  "gifFrames": "Animation frames",
+  "gifDuration": "Animation duration",
+  "gifPlaybackUnavailable": "GIF playback controls could not be loaded",
   "appName": "AI Image Manager",
   "libraryReliability": {
     "unassignedSource": "Other locations",

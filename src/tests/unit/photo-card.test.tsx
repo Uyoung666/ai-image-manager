@@ -73,6 +73,51 @@ describe("PhotoCard", () => {
     expect(img).not.toBeInTheDocument();
   });
 
+  it("previews a selected GIF after pointer release and stops on drag or leave", () => {
+    render(
+      <PhotoCard
+        {...baseProps}
+        animationFrameCount={3}
+        fileSize={2048}
+        filename="animation.gif"
+        height={32}
+        isSelected
+        path="C:/Photos/animation.gif"
+        width={32}
+      />
+    );
+    const card = screen.getByRole("option", { selected: true });
+    const preview = () => card.querySelector('img[aria-hidden="true"]');
+    const pointer = (type: string, buttons = 0) =>
+      fireEvent(
+        card,
+        Object.assign(new MouseEvent(type, { bubbles: true, buttons }), {
+          pointerType: "mouse",
+        })
+      );
+    const waitForPreview = () => act(() => vi.advanceTimersByTime(300));
+
+    pointer("pointerover");
+    waitForPreview();
+    expect(preview()).toBeInTheDocument();
+
+    pointer("pointerdown", 1);
+    waitForPreview();
+    expect(preview()).not.toBeInTheDocument();
+    pointer("pointerup");
+    waitForPreview();
+    expect(preview()).toBeInTheDocument();
+
+    fireEvent.dragStart(card, { dataTransfer: { setData: vi.fn() } });
+    expect(preview()).not.toBeInTheDocument();
+    pointer("pointerout");
+    pointer("pointerover");
+    waitForPreview();
+    expect(preview()).toBeInTheDocument();
+    pointer("pointerout");
+    expect(preview()).not.toBeInTheDocument();
+  });
+
   it("mounts the status badge only when the photo has a visible source or refresh status", () => {
     const { rerender } = render(<PhotoCard {...baseProps} />);
     expect(LibraryPhotoStatusBadge).not.toHaveBeenCalled();

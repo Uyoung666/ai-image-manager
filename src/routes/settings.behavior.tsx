@@ -9,6 +9,11 @@ import {
   SettingsSection,
 } from "@/components/settings/settings-page-shell";
 import { Switch } from "@/components/ui/switch";
+import {
+  gifPreferences,
+  setGifPreference,
+  useGifPreference,
+} from "@/hooks/use-gif-preferences";
 import { ipc } from "@/ipc/manager";
 import {
   createOptimisticSaveQueue,
@@ -43,6 +48,34 @@ function readSidebarCollapsed(): boolean {
   } catch {
     return false;
   }
+}
+
+const gifPreferenceLabels = {
+  hover: "gifHoverSetting",
+  autoplay: "gifAutoplaySetting",
+  loop: "gifLoopSetting",
+} as const;
+
+function GifPreferenceRow({
+  preference,
+}: {
+  preference: (typeof gifPreferences)[number];
+}) {
+  const { t } = useTranslation();
+  const checked = useGifPreference(preference);
+  const label = t(gifPreferenceLabels[preference]);
+  return (
+    <SettingRow
+      action={
+        <Switch
+          ariaLabel={label}
+          checked={checked}
+          onCheckedChange={(enabled) => setGifPreference(preference, enabled)}
+        />
+      }
+      title={label}
+    />
+  );
 }
 
 function BehaviorSettingsPage() {
@@ -275,6 +308,11 @@ function BehaviorSettingsPage() {
           description={t("cullSyncFavoritesHint")}
           title={t("cullSyncFavorites")}
         />
+      </SettingsSection>
+      <SettingsSection>
+        {gifPreferences.map((preference) => (
+          <GifPreferenceRow key={preference} preference={preference} />
+        ))}
       </SettingsSection>
     </SettingsPageShell>
   );
