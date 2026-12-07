@@ -58,6 +58,8 @@ interface WorkerSlot {
   timeoutId?: ReturnType<typeof setTimeout> | null;
 }
 
+const GIF_EXTENSION = /\.gif$/i;
+
 interface QueuedRequest {
   onPhotoProgress?: (id: number) => void;
   photos: Array<{ id: number; path: string }>;
@@ -1060,9 +1062,11 @@ export async function embedWithPool(
     onProgress?.(Math.min(completed.size, total), total);
   };
   // 预切批次
+  const stills = photos.filter((photo) => !GIF_EXTENSION.test(photo.path));
+  const gifs = photos.filter((photo) => GIF_EXTENSION.test(photo.path));
   const batchList: Array<Array<{ id: number; path: string }>> = [];
-  for (let i = 0; i < photos.length; i += batchSize) {
-    batchList.push(photos.slice(i, i + batchSize));
+  for (let i = 0; i < stills.length; i += batchSize) {
+    batchList.push(stills.slice(i, i + batchSize));
   }
 
   const allResults: EmbedResult[] = [];
@@ -1136,9 +1140,16 @@ export async function embedWithPool(
   }
 
   // 启动 poolSize 个并发调度 worker
-  const workers = Array.from({ length: concurrency }, () => worker());
   try {
-    await Promise.all(workers);
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    if (gifs.length && !shouldCancel?.()) {
+      cursor = 0;
+      batchList.length = 0;
+      for (let i = 0; i < gifs.length; i += batchSize) {
+        batchList.push(gifs.slice(i, i + batchSize));
+      }
+      await worker();
+    }
   } catch (error) {
     // A provider failure can happen while a previous batch's persistence
     // callback is still running. Wait for that callback before the caller

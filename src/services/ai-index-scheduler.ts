@@ -10,6 +10,7 @@ import {
   isModelLoaded,
   isVectorDBReady,
 } from "./ai/state";
+import { backfillGifMetadata } from "./gif-metadata";
 import { getSetting, setSetting } from "./settings-manager";
 
 export interface AutoIndexStatus {
@@ -26,6 +27,8 @@ let pending = false;
 let firstRequest = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let active: Promise<void> | undefined;
+let metadataWork: Promise<number | null> | undefined;
+let metadataCursor: number | null = null;
 let automaticController: AbortController | undefined;
 let scanBusy: () => boolean = () => false;
 let failedPhotos = 0;
@@ -71,7 +74,7 @@ export function requestAutoIndex(source: string): void {
   pending = true;
   firstRequest ||= Date.now();
   log.info({ source }, "AI index requested");
-  if (held || active || fatal) {
+  if (held || active || metadataWork || fatal) {
     return;
   }
   publish("queued");
@@ -87,8 +90,29 @@ export function requestAutoIndexPhotoRetry(photoId: number): void {
 }
 
 async function drain(): Promise<void> {
-  if (stopped || held || active || !pending || fatal) {
+  if (stopped || held || active || metadataWork || !pending || fatal) {
     return;
+  }
+  if (
+    metadataCursor !== null &&
+    !scanBusy() &&
+    getAiControlState() === "idle" &&
+    !isAiIndexResetting
+  ) {
+    const db = getDatabase();
+    metadataWork = backfillGifMetadata(
+      db,
+      metadataCursor,
+      () => stopped || held || scanBusy() || db !== getDatabase()
+    );
+    try {
+      metadataCursor = await metadataWork;
+    } finally {
+      metadataWork = undefined;
+    }
+    if (stopped || held) {
+      return;
+    }
   }
   let reason: AutoIndexStatus["reason"];
   if (scanBusy()) {
@@ -181,7 +205,11 @@ async function runAutomatic(
         fatal = true;
         return;
       }
-      failedPhotos = planEmbeddingRetries(db, Date.now()).failedPhotoCount;
+      const remaining = planEmbeddingRetries(db, Date.now());
+      failedPhotos = remaining.failedPhotoCount;
+      if (completed && remaining.hasWork) {
+        pending = true;
+      }
     }
     if (!retired() && getAiControlState() === "idle") {
       const { refreshChangedPhotoFaces } = await import(
@@ -207,6 +235,7 @@ async function runAutomatic(
       "Automatic AI indexing settled"
     );
     if (!stopped && db === getDatabase()) {
+      pending ||= metadataCursor !== null;
       settleStatus();
       scheduleNextRun(
         Math.min(embeddingRetryAt, faceRetryAt ?? Number.POSITIVE_INFINITY)
@@ -222,6 +251,7 @@ export function startAutoIndexScheduler(isScanning: () => boolean): void {
   manualRetryRequested = false;
   failedPhotos = 0;
   scanBusy = isScanning;
+  metadataCursor = 0;
   publish(held ? "paused" : "idle");
   requestAutoIndex("startup");
 }
@@ -254,5 +284,6 @@ export async function stopAutoIndexScheduler(): Promise<void> {
   if (active) {
     pauseEmbedding();
   }
+  await metadataWork;
   await active;
 }

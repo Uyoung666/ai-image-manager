@@ -528,6 +528,12 @@ const imageVecCache = new Map<number, number[]>();
 let imageVecCacheFingerprint: string | null = null;
 const IMAGE_VEC_CACHE_MAX = 100;
 
+export function invalidateTagImageVectors(ids: readonly number[]) {
+  for (const id of ids) {
+    imageVecCache.delete(id);
+  }
+}
+
 function getTagPrompt(tag: CandidateTag): string {
   return getActiveEmbeddingModel().kind === "siglip"
     ? `This is a photo of ${tag.siglipLabel}.`

@@ -1,7 +1,7 @@
 import { fork } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { app } from "electron";
 import { getDatabase } from "@/db";
 import { photos } from "@/db/schema";
@@ -19,6 +19,8 @@ import { BATCH_SIZE, WORKER_TIMEOUT } from "./constants";
 import { summarizeEmbeddingFailures } from "./embedding-failures";
 import {
   embeddingRetryStateColumns,
+  GIF_INDEX_VERSION,
+  pendingEmbedding,
   recordEmbeddingFailures,
   resetEmbeddingRefreshRetry,
 } from "./embedding-refresh-retries";
@@ -26,7 +28,6 @@ import { getActiveEmbeddingWorkerAdapter } from "./model-config";
 import { shouldPublishVectorFingerprint } from "./model-fingerprint";
 import { ensureLocalModel } from "./model-loader";
 import {
-  aiSourceReady,
   capturePhotoWorkFile,
   photoWorkFileUnchanged,
   photoWorkVersionMatch,
@@ -60,7 +61,7 @@ import {
   setWrittenPhotoIds,
   wasAutoRepaired,
 } from "./state";
-import { batchSuggestTags } from "./tag-suggester";
+import { batchSuggestTags, invalidateTagImageVectors } from "./tag-suggester";
 import {
   buildPhotoIdFilter,
   cleanupOrphanVectors,
@@ -600,12 +601,14 @@ async function runEmbedding(
       }
     }
 
-    const unprocessed = db
+    const candidates = db
       .select(embeddingRetryStateColumns)
       .from(photos)
-      .where(and(aiSourceReady, eq(photos.isAiProcessed, false)))
+      .where(pendingEmbedding)
       .all()
       .filter((photo) => !options?.excludePhotoIds?.has(photo.id));
+    const newPhotos = candidates.filter((photo) => !photo.isAiProcessed);
+    const unprocessed = newPhotos.length ? newPhotos : candidates.slice(0, 12);
     for (const photo of unprocessed) {
       await capturePhotoWorkFile(photo);
     }
@@ -705,13 +708,29 @@ async function runEmbedding(
       if (!(records.length && isRunWritable(runId))) {
         return 0;
       }
-      await table.delete(
-        buildPhotoIdFilter(records.map((record) => record.photo_id))
+      const normal = records.filter(
+        (record) => !versions.get(record.photo_id)?.isAiProcessed
       );
+      if (normal.length) {
+        await table.delete(
+          buildPhotoIdFilter(normal.map((record) => record.photo_id))
+        );
+      }
+      const write = async (batch: typeof records) => {
+        if (normal.length) {
+          await table.add(batch);
+        } else {
+          await table
+            .mergeInsert("photo_id")
+            .whenMatchedUpdateAll()
+            .whenNotMatchedInsertAll()
+            .execute(batch);
+        }
+      };
       invalidateVectorSearch();
       const written: typeof records = [];
       try {
-        await table.add(records);
+        await write(records);
         written.push(...records);
       } catch (error) {
         console.warn(
@@ -720,7 +739,7 @@ async function runEmbedding(
         );
         for (const record of records) {
           try {
-            await table.add([record]);
+            await write([record]);
             written.push(record);
           } catch (rowError) {
             persistenceFailures.add(record.photo_id);
@@ -756,6 +775,9 @@ async function runEmbedding(
               .set({
                 isAiProcessed: true,
                 embeddingRevision: record.content_revision,
+                ...((version.animationFrameCount ?? 0) > 1 && {
+                  animationIndexVersion: GIF_INDEX_VERSION,
+                }),
                 ...resetEmbeddingRefreshRetry,
               })
               .where(photoWorkVersionMatch(version))
@@ -764,7 +786,9 @@ async function runEmbedding(
             ids.push(record.photo_id);
           } else {
             superseded = true;
-            rejected.push(record);
+            if (!version?.isAiProcessed) {
+              rejected.push(record);
+            }
           }
         }
         return ids;
@@ -786,7 +810,12 @@ async function runEmbedding(
           .catch(() => undefined);
       }
       invalidateVectorSearch();
-      addWrittenPhotoIdsForRun(runId, persistedIds);
+      // A completed GIF upgrade replaces a valid searchable row. Keep it on a provider retry.
+      addWrittenPhotoIdsForRun(
+        runId,
+        persistedIds.filter((id) => !versions.get(id)?.isAiProcessed)
+      );
+      invalidateTagImageVectors(persistedIds);
       addPendingAutoTagPhotoIds(persistedIds);
       successfulIds.push(...persistedIds);
       return persistedIds.length;
@@ -1096,8 +1125,12 @@ async function runEmbedding(
       });
       onProgress?.(currentProgress);
       try {
+        const refreshIds = autoTagIds.filter(
+          (id) => (versions.get(id)?.animationFrameCount ?? 0) > 1
+        );
+        const refreshSet = new Set(refreshIds);
         const r = await batchSuggestTags(
-          autoTagIds,
+          autoTagIds.filter((id) => !refreshSet.has(id)),
           (taggedCount, tagTotal, photoId) => {
             setCurrentProgress({
               processed: taggedCount,
@@ -1109,6 +1142,9 @@ async function runEmbedding(
             onProgress?.(currentProgress);
           }
         );
+        if (refreshIds.length) {
+          await batchSuggestTags(refreshIds, undefined, "refresh");
+        }
         console.log(
           `[AI] Auto-tag complete: ${r.tagged} tagged, ${r.skipped} skipped (${Math.round(performance.now() - tagStarted)}ms)`
         );

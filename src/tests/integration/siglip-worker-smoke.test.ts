@@ -168,6 +168,40 @@ function cosineSimilarity(left: number[], right: number[]): number {
   );
 }
 
+async function verifyGifFusion(worker: WorkerHandle) {
+  const paths = ["fusion.gif", "fusion-red.png", "fusion-blue.png"].map(
+    (name) => path.join(tempRoot, name)
+  );
+  const response = await sendAndWait(
+    worker,
+    {
+      type: "embed",
+      photos: paths.map((file, index) => ({ id: index + 4, path: file })),
+    },
+    (message) => message.type === "result" || message.type === "provider-error"
+  );
+  expect(response.type).toBe("result");
+  expect(response.results).toHaveLength(3);
+  const vectors = response.results?.map((result) => {
+    expect(result.error).toBeUndefined();
+    expectNormalizedVector(result.vector, 768);
+    return result.vector ?? [];
+  });
+  if (!vectors) {
+    throw new Error("GIF inference returned no vectors");
+  }
+  const [gif, red, blue] = vectors;
+  const expected = red.map((value, index) => value + blue[index]);
+  const length = Math.hypot(...expected);
+  expect(
+    cosineSimilarity(
+      gif,
+      expected.map((value) => value / length)
+    )
+  ).toBeGreaterThan(0.9999);
+  expect(cosineSimilarity(gif, red)).toBeLessThan(0.9999);
+}
+
 async function runProductionWorkerSmoke(
   layoutWorkerRoot: string,
   layoutModelRoot: string,
@@ -246,6 +280,7 @@ async function runProductionWorkerSmoke(
     expect(heifResult.results?.[0]).toMatchObject({ id: 2, stage: "decode" });
     expect(heifResult.results?.[1]?.error).toBeUndefined();
     expectNormalizedVector(heifResult.results?.[1]?.vector, 768);
+    await verifyGifFusion(imageWorker);
     await stopWorker(imageWorker);
     imageWorker = null;
 
@@ -368,6 +403,23 @@ describe.sequential("SigLIP v1 production worker smoke", () => {
     })
       .png()
       .toFile(testImagePath);
+    const side = 24;
+    const red = Buffer.alloc(side ** 2 * 3);
+    const blue = Buffer.alloc(side ** 2 * 3);
+    for (let offset = 0; offset < red.length; offset += 3) {
+      red[offset] = 255;
+      blue[offset + 2] = 255;
+    }
+    const raw = { width: side, height: side, channels: 3 as const };
+    await Promise.all([
+      sharp(red, { raw }).png().toFile(path.join(tempRoot, "fusion-red.png")),
+      sharp(blue, { raw }).png().toFile(path.join(tempRoot, "fusion-blue.png")),
+      sharp(Buffer.concat([red, blue]), {
+        raw: { ...raw, height: side * 2, pageHeight: side },
+      })
+        .gif({ delay: [300, 700], loop: 0 })
+        .toFile(path.join(tempRoot, "fusion.gif")),
+    ]);
   });
 
   afterAll(async () => {

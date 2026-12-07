@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import sharp from "sharp";
 import { processEmbeddingPhoto } from "./embedding-photo.mjs";
-import { preprocessImage } from "./image-preprocessing.mjs";
+import { preprocessEmbeddingInputs } from "./image-preprocessing.mjs";
 import { extractRawPreview } from "./raw-preview.mjs";
 
 const require = createRequire(import.meta.url);
@@ -242,7 +242,7 @@ async function handleEmbed(message) {
         if (isRawFile(photo.path)) {
           imageInput = extractRawPreview(photo.path) || photo.path;
         }
-        const prepared = await preprocessImage(
+        const prepared = await preprocessEmbeddingInputs(
           imageInput,
           activeAdapter.image,
           {
@@ -262,43 +262,63 @@ async function handleEmbed(message) {
         timings.prepareMs += performance.now() - started;
         return prepared;
       },
-      infer: async (floatData) => {
-        process.send?.({
-          type: "photo-stage",
-          ...identity,
-          id: photo.id,
-          stage: "inference",
-        });
-        const started = performance.now();
-        const image = activeAdapter.image;
-        const pixelValues = new ort.Tensor("float32", floatData, [
-          1,
-          3,
-          image.imageSize,
-          image.imageSize,
-        ]);
-        try {
-          const output = await ortSession.run({
-            [image.inputName]: pixelValues,
-          });
-          try {
-            const embedding = output[image.outputName];
-            if (!embedding) {
-              throw new Error(`Output "${image.outputName}" missing`);
-            }
-            return Array.from(embedding.data);
-          } finally {
-            for (const value of Object.values(output)) {
-              value?.dispose?.();
-            }
+      infer: async (inputs) => {
+        const vectors = [];
+        for (const input of inputs) {
+          if (aborted) {
+            break;
           }
-        } finally {
-          timings.inferenceMs += performance.now() - started;
-          pixelValues.dispose?.();
+          vectors.push(normalizeVector(await inferFrame(input)));
         }
+        const midpoint = vectors[Math.floor(vectors.length / 2)];
+        if (!midpoint) {
+          throw new Error("Embedding interrupted");
+        }
+        const sum = midpoint.map((_, index) =>
+          vectors.reduce((total, vector) => total + vector[index], 0)
+        );
+        return Math.hypot(...sum) > 1e-6 ? sum : midpoint;
       },
       normalize: normalizeVector,
     });
+    async function inferFrame(floatData) {
+      process.send?.({
+        type: "photo-stage",
+        ...identity,
+        id: photo.id,
+        stage: "inference",
+      });
+      const started = performance.now();
+      const image = activeAdapter.image;
+      const pixelValues = new ort.Tensor("float32", floatData, [
+        1,
+        3,
+        image.imageSize,
+        image.imageSize,
+      ]);
+      try {
+        const output = await ortSession.run({
+          [image.inputName]: pixelValues,
+        });
+        try {
+          const embedding = output[image.outputName];
+          if (!embedding) {
+            throw new Error(`Output "${image.outputName}" missing`);
+          }
+          return Array.from(embedding.data);
+        } finally {
+          for (const value of Object.values(output)) {
+            value?.dispose?.();
+          }
+        }
+      } finally {
+        timings.inferenceMs += performance.now() - started;
+        pixelValues.dispose?.();
+      }
+    }
+    if (aborted) {
+      break;
+    }
     if (result.providerError) {
       providerError = result.error;
       break;

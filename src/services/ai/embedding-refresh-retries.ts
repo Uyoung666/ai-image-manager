@@ -1,4 +1,4 @@
-import { and, eq, gte, isNotNull, sql } from "drizzle-orm";
+import { and, eq, gt, gte, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { getDatabase } from "@/db";
 import { photos } from "@/db/schema";
 import {
@@ -32,7 +32,19 @@ interface EmbeddingRetryState {
 
 type EmbeddingRetryRow = PhotoWorkVersion & EmbeddingRetryState;
 
-const pendingEmbedding = and(aiSourceReady, eq(photos.isAiProcessed, false));
+export const GIF_INDEX_VERSION = 1;
+export const needsGifEmbeddingUpgrade = and(
+  eq(photos.isAiProcessed, true),
+  gt(photos.animationFrameCount, 1),
+  or(
+    isNull(photos.animationIndexVersion),
+    lt(photos.animationIndexVersion, GIF_INDEX_VERSION)
+  )
+);
+export const pendingEmbedding = and(
+  aiSourceReady,
+  or(eq(photos.isAiProcessed, false), needsGifEmbeddingUpgrade)
+);
 const retryColumns = {
   attempts: photos.embeddingRefreshAttempts,
   retryAt: photos.embeddingRefreshRetryAt,
@@ -41,6 +53,8 @@ const retryColumns = {
 
 export const embeddingRetryStateColumns = {
   ...photoWorkVersionColumns,
+  animationFrameCount: photos.animationFrameCount,
+  isAiProcessed: photos.isAiProcessed,
   ...retryColumns,
 };
 
@@ -110,7 +124,7 @@ export function recordEmbeddingFailures(
         .where(
           and(
             photoWorkVersionMatch(row),
-            eq(photos.isAiProcessed, false),
+            pendingEmbedding,
             eq(photos.embeddingRefreshAttempts, row.attempts),
             eq(photos.embeddingRefreshRetryAt, row.retryAt),
             sql`${photos.embeddingRefreshFileRevision} IS ${row.retryFileRevision}`

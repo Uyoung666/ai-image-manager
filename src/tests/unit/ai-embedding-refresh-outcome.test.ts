@@ -18,16 +18,19 @@ import {
   setLocalModelPath,
   setPhotoTable,
 } from "@/services/ai/state";
+import { batchSuggestTags } from "@/services/ai/tag-suggester";
 import type { embedWithPool } from "@/services/embed-worker-pool";
 import { TestRuntime } from "@/tests/helpers/test-runtime";
 
 const fixture = vi.hoisted(() => ({
   db: undefined as unknown,
   embed: vi.fn<typeof embedWithPool>(),
+  mergeExecute: vi.fn().mockResolvedValue(undefined),
   table: {
     add: vi.fn().mockResolvedValue(undefined),
     countRows: vi.fn().mockResolvedValue(0),
     delete: vi.fn().mockResolvedValue(undefined),
+    mergeInsert: vi.fn(),
   },
 }));
 
@@ -42,7 +45,8 @@ vi.mock("@/services/ai/model-loader", () => ({
   ensureLocalModel: async () => "mock-model",
 }));
 vi.mock("@/services/ai/tag-suggester", () => ({
-  batchSuggestTags: async () => ({ tagged: 0 }),
+  batchSuggestTags: vi.fn().mockResolvedValue({ tagged: 0 }),
+  invalidateTagImageVectors: vi.fn(),
 }));
 vi.mock("@/services/ai/vector-db", () => ({
   buildPhotoIdFilter: () => "mock vector filter",
@@ -116,6 +120,46 @@ function reportBatch(
     }
   );
 }
+
+it("replaces a legacy GIF vector without deleting the previous search row", async () => {
+  const animated = photo(1);
+  if (!animated) {
+    throw new Error("Missing GIF fixture");
+  }
+  const gifPath = path.join(runtime.root, "animated.gif");
+  await fs.rename(animated.path, gifPath);
+  db.update(photos).set({ isAiProcessed: true }).run();
+  db.update(photos)
+    .set({
+      path: gifPath,
+      filename: "animated.gif",
+      format: "gif",
+      animationFrameCount: 3,
+    })
+    .where(eq(photos.id, 1))
+    .run();
+  fixture.table.countRows.mockResolvedValueOnce(4);
+  const merge = {
+    whenMatchedUpdateAll: () => merge,
+    whenNotMatchedInsertAll: () => merge,
+    execute: fixture.mergeExecute,
+  };
+  fixture.table.mergeInsert
+    .mockReturnValueOnce(merge)
+    .mockReturnValueOnce(merge);
+  fixture.mergeExecute.mockRejectedValueOnce(
+    new Error("Transient Lance write failure")
+  );
+  reportBatch([{ id: 1, vector: [1, 0] }]);
+  await expect(embedAllPhotos()).resolves.toBe(1);
+  expect(fixture.table.delete).not.toHaveBeenCalled();
+  expect(fixture.mergeExecute).toHaveBeenCalledTimes(2);
+  expect(batchSuggestTags).toHaveBeenCalledWith([1], undefined, "refresh");
+  expect(photo(1)).toMatchObject({
+    animationIndexVersion: 1,
+    isAiProcessed: true,
+  });
+});
 
 const decodeFailure = {
   id: 1,

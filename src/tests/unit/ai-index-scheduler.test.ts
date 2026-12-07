@@ -38,6 +38,9 @@ vi.mock("@/services/ai/embedder", () => ({
   embedAllPhotos: fixture.embed,
   ignoreActiveEmbeddingFailure: fixture.ignore,
 }));
+vi.mock("@/services/gif-metadata", () => ({
+  backfillGifMetadata: vi.fn().mockResolvedValue(null),
+}));
 vi.mock("@/services/library-face-refresh", () => ({
   refreshChangedPhotoFaces: vi.fn().mockResolvedValue(undefined),
 }));
