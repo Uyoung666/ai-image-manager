@@ -43,6 +43,7 @@ export interface SearchResultMetadata {
   incomplete: boolean;
   semantic: SearchResponse["semantic"] | null;
   semanticRequired: boolean;
+  sources?: SearchResponse["sources"];
   timeFilter: {
     dateFrom: string;
     dateTo: string;
@@ -87,6 +88,7 @@ export function getSearchResultMetadata(
       response.semantic?.required ??
       response.semanticRequired ??
       !(response.timeFilter && !response.semantic),
+    ...(response.sources ? { sources: response.sources } : {}),
     timeFilter: response.timeFilter
       ? {
           ...response.timeFilter,

@@ -2058,6 +2058,18 @@
   "searchMatchSemanticPercent": "Semantic match {{value}}%",
   "searchMatchHybrid": "Semantic + tag",
   "searchMatchAutoTag": "AI tag",
+  "searchMatchAutoTagHybrid": "AI tag + semantic",
+  "searchMatchNamedTag": "{{source}} “{{name}}”",
+  "searchMatchRelative": "Relative semantic match {{value}}%",
+  "searchSourceLabel": "Filter by match source",
+  "searchSourceCount": "{{label}} {{value}}",
+  "searchSourceCountPartial": "{{label}} ≥{{value}}",
+  "searchSource": {
+    "all": "All",
+    "tag": "Tag matches",
+    "semantic": "Semantic matches",
+    "other": "Other"
+  },
   "searchCursorExpired": "The search session expired. Existing results were kept; search again to continue.",
   "searchMatchSimilarity": "Similarity {{value}}%",
   "searchMatchExactPerson": "Person match",

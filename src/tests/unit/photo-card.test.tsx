@@ -78,8 +78,8 @@ describe("PhotoCard", () => {
       <PhotoCard
         {...baseProps}
         animationFrameCount={3}
-        fileSize={2048}
         filename="animation.gif"
+        fileSize={2048}
         height={32}
         isSelected
         path="C:/Photos/animation.gif"
@@ -619,7 +619,7 @@ describe("PhotoCard", () => {
     expect(screen.getByText("语义匹配")).toBeInTheDocument();
   });
 
-  it("labels hybrid semantic results with a normalized percentage when a score is present", () => {
+  it("keeps the tag source visible when a hybrid result has a semantic score", () => {
     render(
       <PhotoCard
         {...baseProps}
@@ -627,12 +627,15 @@ describe("PhotoCard", () => {
           kind: "hybrid",
           evidence: ["semantic", "tag"],
           tagNames: ["海边"],
+          tagOrigin: "auto",
+          exactTags: [{ name: "海边", origin: "auto", userConfirmed: false }],
           score: 0.6,
         }}
         semanticTopSimilarity={0.8}
       />
     );
-    expect(screen.getByText("语义匹配 75%")).toBeInTheDocument();
+    expect(screen.getByText("AI 标签 + 语义")).toBeInTheDocument();
+    expect(screen.queryByText("语义匹配 75%")).not.toBeInTheDocument();
   });
 
   it("keeps the plain hybrid label when a hybrid result has no semantic score", () => {

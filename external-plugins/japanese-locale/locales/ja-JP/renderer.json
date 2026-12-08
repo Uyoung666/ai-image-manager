@@ -2035,6 +2035,18 @@
   "searchMatchSemanticPercent": "セマンティック一致 {{value}}%",
   "searchMatchHybrid": "セマンティック + タグ",
   "searchMatchAutoTag": "AI タグ",
+  "searchMatchAutoTagHybrid": "AI タグ + セマンティック一致",
+  "searchMatchNamedTag": "{{source}}「{{name}}」",
+  "searchMatchRelative": "相対的なセマンティック一致度 {{value}}%",
+  "searchSourceLabel": "一致の種類で絞り込む",
+  "searchSourceCount": "{{label}} {{value}}",
+  "searchSourceCountPartial": "{{label}} ≥{{value}}",
+  "searchSource": {
+    "all": "すべて",
+    "tag": "タグ一致",
+    "semantic": "セマンティック一致",
+    "other": "その他"
+  },
   "searchCursorExpired": "検索セッションの有効期限が切れました。既存の結果は保持されています。続行するにはもう一度検索してください。",
   "searchMatchSimilarity": "類似度 {{value}}%",
   "searchMatchExactPerson": "人物一致",

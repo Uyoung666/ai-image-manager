@@ -213,6 +213,9 @@ function HomePage() {
     searchIncomplete,
     searchSemantic,
     searchSemanticRequired,
+    searchSource,
+    searchSources,
+    selectSearchSource,
     parsedTimeFilter,
     searchError,
     searchResultSourceKey,
@@ -777,7 +780,13 @@ function HomePage() {
       return;
     }
     pendingSemanticRefreshRef.current = null;
-    handleSearch(pending.query, pending.filters, pending.colorHex, true);
+    handleSearch(
+      pending.query,
+      pending.filters,
+      pending.colorHex,
+      true,
+      pending.source
+    );
   }, [
     aiStatus?.coverageState,
     searchMode,
@@ -2568,12 +2577,15 @@ function HomePage() {
             onImageSearch: handleImageSearch,
             onQueryChange: filter.setSearchDraftQuery,
             onSearch: handleSearch,
+            onSearchSourceChange: selectSearchSource,
             onTagRemove: handleTagFilterRemove,
             onTagSelect: handleTagSuggestionSelect,
             query: filter.searchDraft.query,
             resetVersion: filter.searchResetVersion,
             resultCount: searchMode ? searchDisplayCount : undefined,
             searchMode,
+            searchSource,
+            searchSources,
             searchTime,
             semanticDiagnostics:
               searchMode === "text" ? (searchSemantic ?? undefined) : undefined,

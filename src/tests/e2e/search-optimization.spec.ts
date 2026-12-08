@@ -15,6 +15,10 @@ const CLEAR_SEARCH_RE = /Clear search|清除搜索/i;
 const SEARCH_ERROR_TEXT = /Search failed|搜索失败/;
 const AI_NOT_INDEXED_TEXT = /AI index|AI 索引|AI 智能索引/i;
 const TIME_EMPTY_TEXT = /No photos.*time|No photos.*year|时间范围|去年/;
+const AUTO_TAG_BADGE = /^(AI tag|AI 标签)$/;
+const MATCH_SOURCE_LABEL = /Filter by match source|按命中来源查看/;
+const TAG_SOURCE_LABEL = /^(Tag matches|标签命中) /;
+const TAG_SOURCE_COUNT = /^(Tag matches|标签命中) ≥?2$/;
 const sizes = [
   { width: 720, height: 480 },
   { width: 900, height: 600 },
@@ -71,6 +75,7 @@ test("search partial results, request timing, stale queries and responsive windo
     .toBuffer();
   const statements: string[] = [
     `INSERT INTO folders(id,path,display_name,photo_count,created_at,is_watching) VALUES(1,'${fixture.replaceAll("'", "''")}','Search fixture',11,1,0)`,
+    "INSERT INTO tags(id,name,created_at) VALUES(9001,'阴天',1)",
   ];
   for (let id = 1; id <= 12; id++) {
     const name = `SearchFixture-${String(id).padStart(3, "0")}.png`;
@@ -83,6 +88,9 @@ test("search partial results, request timing, stale queries and responsive windo
       `INSERT INTO exif_data(photo_id,camera_model,iso,date_taken) VALUES(${id},'${id % 2 ? "Nikon" : "Canon"}',${id % 2 ? 800 : 100},150)`
     );
   }
+  statements.push(
+    "INSERT INTO photo_tags(photo_id,tag_id,origin,confidence,user_confirmed, is_confirmed) VALUES(1,9001,'manual',NULL,1,1),(2,9001,'auto',0.3,0,0),(12,9001,'auto',0.95,0,1)"
+  );
   execFileSync(
     electron,
     [
@@ -151,6 +159,56 @@ test("search partial results, request timing, stale queries and responsive windo
           page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
         )
         .toEqual(size);
+      await input.fill("阴天");
+      await input.press("Enter");
+      const tagPhoto = page.locator('[data-photo-id="2"]');
+      const badge = tagPhoto.getByText(AUTO_TAG_BADGE);
+      await expect(badge).toBeVisible();
+      await badge.focus();
+      await expect(
+        page.getByRole("tooltip").filter({ hasText: "阴天" })
+      ).toBeVisible();
+      const sources = page.getByRole("combobox", {
+        name: MATCH_SOURCE_LABEL,
+      });
+      await expect(sources).toBeInViewport({ ratio: 1 });
+      expect(
+        await sources.evaluate((control) => {
+          const search = control
+            .closest(".home-toolbar-primary-row")
+            ?.querySelector(".home-search-input");
+          if (!search) {
+            return false;
+          }
+          const field = search.getBoundingClientRect();
+          const trigger = control.getBoundingClientRect();
+          return (
+            field.right <= trigger.left &&
+            Math.abs(
+              field.top + field.height / 2 - trigger.top - trigger.height / 2
+            ) <= 2
+          );
+        })
+      ).toBe(true);
+      await sources.click();
+      const list = page.getByRole("listbox");
+      await expect(list).toBeInViewport({ ratio: 1 });
+      const tagSource = list.getByRole("option", {
+        name: TAG_SOURCE_LABEL,
+      });
+      await expect(tagSource).toHaveText(TAG_SOURCE_COUNT);
+      await page.screenshot({
+        path: test
+          .info()
+          .outputPath(`search-source-${size.width}x${size.height}.png`),
+      });
+      await sources.press("ArrowDown");
+      await sources.press("Enter");
+      await expect(list).toBeHidden();
+      await expect(sources).toHaveValue(TAG_SOURCE_COUNT);
+      await expect(input).toHaveValue("阴天");
+      await expect(tagPhoto).toBeVisible();
+      await expect(page.locator('[data-photo-id="12"]')).toHaveCount(0);
       await input.fill("SearchFixture-008");
       await input.press("Enter");
       await expect(page.locator('[data-photo-id="8"]')).toBeVisible();

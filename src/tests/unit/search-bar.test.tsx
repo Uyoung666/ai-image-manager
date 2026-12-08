@@ -116,6 +116,35 @@ describe("SearchBar", () => {
     onSearch: vi.fn(),
   };
 
+  it("uses the current source and count in the compact search result dropdown", async () => {
+    const onSearchSourceChange = vi.fn();
+    const props = {
+      initialQuery: "阴天",
+      onSearchSourceChange,
+      searchMode: "text",
+      searchSources: {
+        all: { count: 52, exact: false },
+        other: { count: 0, exact: true },
+        semantic: { count: 29, exact: false },
+        tag: { count: 23, exact: true },
+      },
+    } as const;
+    const { rerender } = render(<ControlledSearchBar {...props} />);
+    const source = screen.getByRole("combobox", { name: "按命中来源查看" });
+    expect(source).toHaveValue("全部 ≥52");
+
+    const user = userEvent.setup();
+    await user.click(source);
+    expect(screen.queryByRole("option", { name: "其他 0" })).toBeNull();
+    await user.click(screen.getByRole("option", { name: "标签命中 23" }));
+    expect(onSearchSourceChange).toHaveBeenLastCalledWith("tag");
+
+    rerender(<ControlledSearchBar {...props} searchSource="tag" />);
+    expect(source).toHaveValue("标签命中 23");
+    await user.keyboard("{ArrowUp}{ArrowUp}{Enter}");
+    expect(onSearchSourceChange).toHaveBeenLastCalledWith(undefined);
+  });
+
   beforeEach(() => {
     localStorage.clear();
     clearSearchStarterCache();

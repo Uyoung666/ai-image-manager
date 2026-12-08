@@ -457,18 +457,19 @@ export const PhotoCard = memo(function PhotoCard({
       return semanticPercentOf(match.score) ?? t("searchMatchSemantic");
     }
     if (match.kind === "hybrid") {
-      // 只要带语义证据就优先显示匹配百分比；回退时保留「语义 + 标签」等文案。
-      if (match.evidence.includes("semantic")) {
-        const percent =
-          match.score === undefined ? null : semanticPercentOf(match.score);
-        if (percent) {
-          return percent;
+      const semantic = match.evidence.includes("semantic");
+      if (match.evidence.includes("tag")) {
+        if (match.tagOrigin === "auto") {
+          return t(
+            semantic ? "searchMatchAutoTagHybrid" : "searchMatchAutoTag"
+          );
         }
-        return match.evidence.includes("tag")
-          ? t("searchMatchHybrid")
-          : t("searchMatchSemantic");
+        return t(semantic ? "searchMatchHybrid" : "searchMatchExactTag");
       }
-      return t("searchMatchExactTag");
+      return (
+        (match.score === undefined ? null : semanticPercentOf(match.score)) ??
+        t("searchMatchSemantic")
+      );
     }
     if (match.kind === "tagFilter") {
       return match.origin === "auto"
@@ -488,6 +489,47 @@ export const PhotoCard = memo(function PhotoCard({
     }
     return t("searchMatchExactFilename");
   }, [match, semanticTopSimilarity, t]);
+  const tagMatch =
+    match?.kind === "hybrid" && match.evidence.includes("tag")
+      ? match
+      : undefined;
+  const metadataSources = match?.metadataSources ?? [];
+  const matchDetails = [
+    ...(tagMatch?.exactTags?.map((tag) =>
+      t("searchMatchNamedTag", {
+        name: tag.name,
+        source: t(
+          tag.origin === "auto" && !tag.userConfirmed
+            ? "searchMatchAutoTag"
+            : "searchMatchExactTag"
+        ),
+      })
+    ) ??
+      tagMatch?.tagNames ??
+      []),
+    ...(tagMatch?.score !== undefined &&
+    semanticTopSimilarity &&
+    semanticTopSimilarity > 0 &&
+    tagMatch.score <= semanticTopSimilarity
+      ? [
+          t("searchMatchRelative", {
+            value: Math.max(
+              1,
+              Math.round((tagMatch.score / semanticTopSimilarity) * 100)
+            ),
+          }),
+        ]
+      : []),
+    ...metadataSources.map((source) =>
+      t(
+        source === "person"
+          ? "searchMatchExactPerson"
+          : "searchMatchExactFilename"
+      )
+    ),
+  ];
+  const matchBadgeClass =
+    "absolute top-2 left-2 max-w-[calc(100%-2.5rem)] break-words rounded-[4px] bg-primary/80 px-1.5 py-0.5 font-medium text-[10px] text-white backdrop-blur-sm";
 
   // ── 事件处理 ──────────────────────────────────────────────────────
   const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -876,11 +918,24 @@ export const PhotoCard = memo(function PhotoCard({
         </Tooltip>
       )}
 
-      {searchMatchLabel && (
-        <div className="absolute top-2 left-2 rounded-[4px] bg-primary/80 px-1.5 py-0.5 font-medium text-[10px] text-white backdrop-blur-sm">
-          {searchMatchLabel}
-        </div>
-      )}
+      {searchMatchLabel &&
+        (matchDetails.length ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              {/* biome-ignore lint/a11y/noNoninteractiveTabindex: allow keyboard users to inspect match details. */}
+              <span className={matchBadgeClass} tabIndex={0}>
+                {searchMatchLabel}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-[min(20rem,calc(100dvw-2rem))] break-words">
+              {[...new Set(matchDetails)].map((detail) => (
+                <div key={detail}>{detail}</div>
+              ))}
+            </TooltipContent>
+          </Tooltip>
+        ) : (
+          <span className={matchBadgeClass}>{searchMatchLabel}</span>
+        ))}
 
       {/* Selection indicator */}
       {isSelected && (

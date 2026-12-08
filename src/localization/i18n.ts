@@ -2565,6 +2565,18 @@ i18n.use(initReactI18next).init({
         searchMatchSemanticPercent: "语义匹配 {{value}}%",
         searchMatchHybrid: "语义 + 标签",
         searchMatchAutoTag: "AI 标签",
+        searchMatchAutoTagHybrid: "AI 标签 + 语义",
+        searchMatchNamedTag: "{{source}}「{{name}}」",
+        searchMatchRelative: "相对语义匹配度 {{value}}%",
+        searchSourceLabel: "按命中来源查看",
+        searchSourceCount: "{{label}} {{value}}",
+        searchSourceCountPartial: "{{label}} ≥{{value}}",
+        searchSource: {
+          all: "全部",
+          tag: "标签命中",
+          semantic: "语义匹配",
+          other: "其他",
+        },
         searchCursorExpired:
           "搜索会话已过期，现有结果已保留；请重新搜索以继续加载",
         searchMatchSimilarity: "相似度 {{value}}%",

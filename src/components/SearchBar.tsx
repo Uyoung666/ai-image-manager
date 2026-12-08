@@ -24,6 +24,7 @@ import type {
 } from "@/actions/search-presets";
 import { AiIndexRebuildNotice } from "@/components/AiIndexRebuildNotice";
 import { FilterPresets } from "@/components/FilterPresets";
+import { FilterDropdown } from "@/components/filter-dropdown";
 import { Filter } from "@/components/icons/funnel";
 import { IconMotionTrigger } from "@/components/icons/icon-motion";
 import { ImageUp } from "@/components/icons/image-up";
@@ -41,6 +42,11 @@ import { useSearchCandidates } from "@/features/search-bar/use-search-candidates
 import { useSearchHistory } from "@/features/search-bar/use-search-history";
 import { useSearchOverlayInteraction } from "@/features/search-bar/use-search-overlay-interaction";
 import { useSearchStarters } from "@/features/search-bar/use-search-starters";
+import {
+  SEARCH_RESULT_SOURCES,
+  type SearchResultSource,
+  type SearchSourceSummary,
+} from "@/types/photo";
 import type { ExifFilters, SearchMode } from "@/types/search";
 import { searchHistoryLabel } from "@/types/search-history";
 import { getSearchSuggestions } from "@/utils/search-suggestions";
@@ -64,6 +70,50 @@ interface ImageSearchReference {
 function getFileName(filePath: string): string {
   return (
     filePath.split(PATH_SEPARATOR_PATTERN).filter(Boolean).at(-1) ?? filePath
+  );
+}
+
+function SearchSourceDropdown({
+  onChange,
+  selected,
+  summary,
+}: {
+  onChange: (source?: SearchResultSource) => void;
+  selected?: SearchResultSource;
+  summary: SearchSourceSummary;
+}) {
+  const { t } = useTranslation();
+  const current = selected ?? "all";
+  const options = (["all", ...SEARCH_RESULT_SOURCES] as const)
+    .filter(
+      (view) => view === current || view === "all" || summary[view].count > 0
+    )
+    .map((view) => {
+      const { count, exact } = summary[view];
+      return {
+        label: t(exact ? "searchSourceCount" : "searchSourceCountPartial", {
+          label: t(`searchSource.${view}`),
+          value: count.toLocaleString(),
+        }),
+        value: view,
+      };
+    });
+
+  const label = t("searchSourceLabel");
+  return (
+    <FilterDropdown
+      ariaLabel={label}
+      className={`field-sizing-content h-7 min-w-20 max-w-[min(15rem,42cqw)] truncate rounded-[5px] ${selected ? "border-primary/25 bg-primary/10 text-primary" : "border-transparent bg-foreground/5 text-muted-foreground"}`}
+      contentClassName="min-w-[min(13rem,calc(100dvw-1rem))]"
+      onChange={(value) => {
+        onChange(SEARCH_RESULT_SOURCES.find((source) => source === value));
+      }}
+      options={options}
+      placeholder={label}
+      showSelectedCheck
+      value={current}
+      wrapperClassName="w-fit shrink-0"
+    />
   );
 }
 
@@ -97,6 +147,7 @@ interface SearchBarProps {
   onLoadSearchPreset?: (preset: SearchPreset) => void;
   onQueryChange: (query: string) => void;
   onSearch: (query: string, filters?: ExifFilters) => void;
+  onSearchSourceChange?: (source?: SearchResultSource) => void;
   onTagRemove?: (tagId: number) => void;
   onTagSelect?: (tag: TagInfo) => void;
   query: string;
@@ -104,6 +155,8 @@ interface SearchBarProps {
   resultCount?: number;
   searchMode?: SearchMode | null;
   searchPresetContext?: SearchPresetContext;
+  searchSource?: SearchResultSource;
+  searchSources?: SearchSourceSummary;
   searchTime?: number;
   semanticDiagnostics?: SemanticSearchDiagnosticsProps;
   trailingContent?: ReactNode;
@@ -128,6 +181,7 @@ export const SearchBar = memo(
         onFiltersChange: setFilters,
         onQueryChange: setQuery,
         onSearch,
+        onSearchSourceChange,
         onTagRemove,
         onTagSelect,
         onClear,
@@ -136,6 +190,8 @@ export const SearchBar = memo(
         resetVersion,
         resultCount,
         searchMode,
+        searchSource,
+        searchSources,
         searchTime,
         semanticDiagnostics,
         trailingContent,
@@ -896,35 +952,46 @@ export const SearchBar = memo(
                 )}
               </form>
 
-              {(searchMode || resultCount !== undefined) && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span className="home-search-result-summary inline-flex h-7 flex-shrink-0 items-center gap-1 rounded-[5px] bg-foreground/5 px-2 text-[10px] text-muted-foreground">
-                      {searchMode === "color" && colorHex && (
-                        <span
-                          className="h-2 w-2 rounded-full"
-                          style={{ backgroundColor: `#${colorHex}` }}
-                        />
-                      )}
-                      {resultCount === undefined
-                        ? searchMode === "image"
-                          ? t("searchModeImage")
-                          : searchMode === "color"
-                            ? t("searchModeColor")
-                            : searchMode === "exif"
-                              ? t("searchModeExif")
-                              : t("searchModeSemantic")
-                        : resultCount > 0
-                          ? t("resultCount", { count: resultCount })
-                          : t("noMatchResult")}
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    {searchTime === undefined
-                      ? t("searchSuggestions")
-                      : `${searchTime < 1000 ? `${searchTime}ms` : `${(searchTime / 1000).toFixed(1)}s`}`}
-                  </TooltipContent>
-                </Tooltip>
+              {searchMode === "text" &&
+              searchSources &&
+              onSearchSourceChange &&
+              (searchSources.all.count > 0 || searchSource) ? (
+                <SearchSourceDropdown
+                  onChange={onSearchSourceChange}
+                  selected={searchSource}
+                  summary={searchSources}
+                />
+              ) : (
+                (searchMode || resultCount !== undefined) && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="home-search-result-summary inline-flex h-7 flex-shrink-0 items-center gap-1 rounded-[5px] bg-foreground/5 px-2 text-[10px] text-muted-foreground">
+                        {searchMode === "color" && colorHex && (
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ backgroundColor: `#${colorHex}` }}
+                          />
+                        )}
+                        {resultCount === undefined
+                          ? searchMode === "image"
+                            ? t("searchModeImage")
+                            : searchMode === "color"
+                              ? t("searchModeColor")
+                              : searchMode === "exif"
+                                ? t("searchModeExif")
+                                : t("searchModeSemantic")
+                          : resultCount > 0
+                            ? t("resultCount", { count: resultCount })
+                            : t("noMatchResult")}
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {searchTime === undefined
+                        ? t("searchSuggestions")
+                        : `${searchTime < 1000 ? `${searchTime}ms` : `${(searchTime / 1000).toFixed(1)}s`}`}
+                    </TooltipContent>
+                  </Tooltip>
+                )
               )}
 
               {searchMode === "text" && semanticDiagnostics?.used && (
@@ -1301,6 +1368,13 @@ export const SearchBar = memo(
       return false;
     }
     if (prevProps.resultCount !== nextProps.resultCount) {
+      return false;
+    }
+    if (
+      prevProps.searchSources !== nextProps.searchSources ||
+      prevProps.searchSource !== nextProps.searchSource ||
+      prevProps.onSearchSourceChange !== nextProps.onSearchSourceChange
+    ) {
       return false;
     }
     if (prevProps.searchMode !== nextProps.searchMode) {

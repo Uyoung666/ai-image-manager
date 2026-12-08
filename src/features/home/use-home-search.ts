@@ -12,7 +12,7 @@ import type { useBrowseSession } from "@/contexts/BrowseSessionContext";
 import type { useSidebarFilter } from "@/contexts/SidebarFilterContext";
 import { usePhotoSearch } from "@/hooks/use-photo-search";
 import type { LibraryStatusFilter } from "@/types/library-reliability";
-import type { Photo, SearchResponse } from "@/types/photo";
+import type { Photo, SearchResponse, SearchResultSource } from "@/types/photo";
 import type { PhotoSequence } from "@/types/photo-sequence";
 import type { ExifFilters, SearchMode } from "@/types/search";
 import { createSearchResultSourceKey } from "@/utils/gallery-view-state";
@@ -27,10 +27,19 @@ type SearchHandler = (
   query: string,
   filters?: ExifFilters,
   paramColorHex?: string,
-  preserveDashboardReturn?: boolean
+  preserveDashboardReturn?: boolean,
+  source?: SearchResultSource
 ) => Promise<void>;
+
+interface HomeSearchParams {
+  colorHex?: string;
+  filters?: ExifFilters;
+  query: string;
+  source?: SearchResultSource;
+}
+
 async function reloadSearchPrefix(
-  params: { query: string; filters?: ExifFilters; colorHex?: string },
+  params: HomeSearchParams,
   targetCount: number,
   runSearch: ReturnType<typeof usePhotoSearch>["runSearch"],
   isCurrent: () => boolean
@@ -42,12 +51,10 @@ async function reloadSearchPrefix(
   let page: SearchResponse;
   do {
     page = (await runSearch(
-      buildHomeSearchParams(
-        params.query,
-        params.filters,
-        params.colorHex,
-        cursor ? { cursor } : { offset }
-      )
+      buildHomeSearchParams(params.query, params.filters, params.colorHex, {
+        ...(cursor ? { cursor } : { offset }),
+        source: params.source,
+      })
     )) as SearchResponse;
     if (!isCurrent()) {
       return null;
@@ -120,6 +127,7 @@ export function useHomeSearch({
   const [searchMetadata, setSearchMetadata] = useState(
     EMPTY_SEARCH_RESULT_METADATA
   );
+  const [searchSource, setSearchSource] = useState<SearchResultSource>();
 
   const {
     exactTotal: searchExactTotal,
@@ -156,12 +164,9 @@ export function useHomeSearch({
     };
   }, []);
 
-  const pendingSemanticRefreshRef = useRef<{
-    colorHex?: string;
-    filters?: ExifFilters;
-    generation: number;
-    query: string;
-  } | null>(null);
+  const pendingSemanticRefreshRef = useRef<
+    (HomeSearchParams & { generation: number }) | null
+  >(null);
 
   const [searchHasMore, setSearchHasMore] = useState(false);
 
@@ -209,11 +214,7 @@ export function useHomeSearch({
   const [isFetchingSearchNextPage, setIsFetchingSearchNextPage] =
     useState(false);
 
-  const lastSearchParamsRef = useRef<{
-    query: string;
-    filters?: ExifFilters;
-    colorHex?: string;
-  } | null>(null);
+  const lastSearchParamsRef = useRef<HomeSearchParams | null>(null);
 
   const lastImageSearchPathRef = useRef<string | null>(null);
   const lastImageLibraryStatusRef = useRef<LibraryStatusFilter | undefined>(
@@ -254,6 +255,7 @@ export function useHomeSearch({
     setSearchHasMore(false);
     lastSearchParamsRef.current = null;
     lastImageSearchPathRef.current = null;
+    setSearchSource(undefined);
     setSearchTime(undefined);
     setSearchResults(null);
     setSearchError(null);
@@ -296,10 +298,30 @@ export function useHomeSearch({
     if (!params) {
       return;
     }
-    handleSearch(params.query, params.filters, params.colorHex, true).catch(
-      () => undefined
-    );
+    handleSearch(
+      params.query,
+      params.filters,
+      params.colorHex,
+      true,
+      params.source
+    ).catch(() => undefined);
   }, [handleSearch]);
+
+  const selectSearchSource = useCallback(
+    (source?: SearchResultSource) => {
+      const params = lastSearchParamsRef.current;
+      if (params && params.source !== source) {
+        return handleSearch(
+          params.query,
+          params.filters,
+          params.colorHex,
+          true,
+          source
+        );
+      }
+    },
+    [handleSearch]
+  );
 
   const refreshSearchAfterTags = useCallback(() => {
     const params = lastSearchParamsRef.current;
@@ -407,7 +429,8 @@ export function useHomeSearch({
     query: string,
     filters?: ExifFilters,
     paramColorHex?: string,
-    preserveDashboardReturn = false
+    preserveDashboardReturn = false,
+    source?: SearchResultSource
   ) {
     cancelTagRefresh();
     if (!preserveDashboardReturn) {
@@ -430,6 +453,7 @@ export function useHomeSearch({
       pendingSemanticRefreshRef.current = null;
       setSearchError(null);
       setSearchMetadata(EMPTY_SEARCH_RESULT_METADATA);
+      setSearchSource(undefined);
       setSearchTime(undefined);
       setSearchResults(null);
       setSearchResultSourceKey(null);
@@ -442,7 +466,17 @@ export function useHomeSearch({
     cancelPendingPhotoSearch();
     const gen = ++searchGenerationRef.current;
     setPaintMeasurement(null);
-    setSearchMetadata(EMPTY_SEARCH_RESULT_METADATA);
+    const previous = lastSearchParamsRef.current;
+    const switchingSource =
+      previous?.query === query &&
+      previous.filters === filters &&
+      previous.source !== source;
+    setSearchSource(source);
+    setSearchMetadata((current) =>
+      switchingSource
+        ? { ...EMPTY_SEARCH_RESULT_METADATA, sources: current.sources }
+        : EMPTY_SEARCH_RESULT_METADATA
+    );
     setSearchTime(undefined);
     pendingSemanticRefreshRef.current = null;
     const startTime = performance.now();
@@ -473,7 +507,8 @@ export function useHomeSearch({
       const searchParams = buildHomeSearchParams(
         query,
         browseFilters,
-        effectiveColorHex
+        effectiveColorHex,
+        { source }
       );
 
       // Preserve normalized parameters for relevance-bounded pagination.
@@ -481,6 +516,7 @@ export function useHomeSearch({
         query,
         filters: browseFilters,
         colorHex: effectiveColorHex ?? undefined,
+        source,
       };
 
       const result = (await searchPhotos(searchParams)) as SearchResponse;
@@ -516,6 +552,7 @@ export function useHomeSearch({
           query,
           filters: browseFilters,
           colorHex: effectiveColorHex ?? undefined,
+          source,
         };
       } else {
         pendingSemanticRefreshRef.current = null;
@@ -573,6 +610,7 @@ export function useHomeSearch({
     setIsFetchingSearchNextPage(false);
     lastSearchParamsRef.current = null;
     lastImageSearchPathRef.current = imagePath;
+    setSearchSource(undefined);
     lastImageLibraryStatusRef.current = options?.libraryStatus;
     const filters: ExifFilters = options?.libraryStatus
       ? { libraryStatus: options.libraryStatus }
@@ -693,14 +731,12 @@ export function useHomeSearch({
     const startTime = performance.now();
     const requestedCursor = searchNextCursorRef.current;
     const requestedOffset = searchNextOffsetRef.current;
-    const searchParams = buildHomeSearchParams(
-      p.query,
-      p.filters,
-      p.colorHex,
-      requestedCursor
+    const searchParams = buildHomeSearchParams(p.query, p.filters, p.colorHex, {
+      ...(requestedCursor
         ? { cursor: requestedCursor }
-        : { offset: requestedOffset }
-    );
+        : { offset: requestedOffset }),
+      source: p.source,
+    });
 
     searchPhotos(searchParams)
       .then((rawResult) => {
@@ -717,6 +753,7 @@ export function useHomeSearch({
             ...current,
             exactTotal: null,
             incomplete: true,
+            sources: undefined,
           }));
           setSearchHasMore(false);
           searchNextCursorRef.current = null;
@@ -767,6 +804,9 @@ export function useHomeSearch({
     searchIncomplete,
     searchSemantic,
     searchSemanticRequired,
+    searchSource,
+    searchSources: searchMetadata.sources,
+    selectSearchSource,
     parsedTimeFilter,
     searchError,
     searchResultSourceKey,
