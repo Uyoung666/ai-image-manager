@@ -57,7 +57,7 @@ describe("semantic reranking", () => {
     expect(results[0].similarity).toBe(0.1);
   });
 
-  it("auto tags only support semantic candidates while manual tags recall independently", () => {
+  it("recalls exact tags independently and keeps partial automatic tags as support", () => {
     const evidence = buildTagSearchEvidence(
       [
         {
@@ -68,7 +68,7 @@ describe("semantic reranking", () => {
         },
         {
           id: 2,
-          name: "bicycle",
+          name: "road bicycle",
           origin: "auto",
           userConfirmed: false,
         },
@@ -83,9 +83,10 @@ describe("semantic reranking", () => {
       (name) => name === "bicycle"
     );
 
-    expect(evidence).toEqual([
+    expect(evidence).toMatchObject([
       { exact: true, photoId: 1, source: "tag" },
       { exact: false, photoId: 2, source: "autoTag" },
+      { exact: true, photoId: 3, source: "autoTag" },
     ]);
   });
 

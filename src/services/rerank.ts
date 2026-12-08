@@ -1,3 +1,5 @@
+import type { SearchTagMatch } from "@/types/photo";
+
 export type SearchEvidenceSource =
   | "person"
   | "tag"
@@ -9,6 +11,7 @@ export interface ExactSearchEvidence {
   exact: boolean;
   photoId: number;
   source: Exclude<SearchEvidenceSource, "ai">;
+  tag?: SearchTagMatch & { confidence?: number | null };
 }
 
 export interface TagSearchEvidenceRow {
@@ -54,28 +57,34 @@ export interface GatedHybridSearchResult {
 export function buildTagSearchEvidence(
   rows: TagSearchEvidenceRow[],
   semanticPhotoIds: ReadonlySet<number>,
-  isFullMatch: (name: string) => boolean
+  isFullMatch: (name: string) => boolean,
+  isFullAutoTagMatch = isFullMatch
 ): ExactSearchEvidence[] {
   return rows.flatMap<ExactSearchEvidence>((row): ExactSearchEvidence[] => {
-    if (row.origin === "manual" || row.userConfirmed) {
-      return [
-        {
-          exact: isFullMatch(row.name),
-          photoId: row.id,
-          source: "tag" as const,
-        },
-      ];
+    const trusted = row.origin === "manual" || row.userConfirmed;
+    const exact = trusted
+      ? isFullMatch(row.name)
+      : isFullAutoTagMatch(row.name);
+    if (!(trusted || exact || semanticPhotoIds.has(row.id))) {
+      return [];
     }
-    if (semanticPhotoIds.has(row.id)) {
-      return [
-        {
-          exact: false,
-          photoId: row.id,
-          source: "autoTag" as const,
-        },
-      ];
-    }
-    return [];
+    return [
+      {
+        exact,
+        photoId: row.id,
+        source: trusted ? "tag" : "autoTag",
+        ...(exact
+          ? {
+              tag: {
+                confidence: row.confidence,
+                name: row.name,
+                origin: row.origin,
+                userConfirmed: row.userConfirmed,
+              },
+            }
+          : {}),
+      },
+    ];
   });
 }
 
@@ -172,8 +181,8 @@ export function fuseGatedHybridSearchEvidence(
       trusted: false,
       trustedExact: false,
     };
-    current.names.add(row.name);
     if (row.origin === "manual" || row.userConfirmed) {
+      current.names.add(row.name);
       current.trusted = true;
       current.strength = 1;
     } else {
@@ -181,6 +190,7 @@ export function fuseGatedHybridSearchEvidence(
       if (confidence < AUTO_TAG_MINIMUM) {
         ignoredLowConfidenceTags++;
       } else {
+        current.names.add(row.name);
         current.autoConfidence = Math.max(current.autoConfidence, confidence);
         current.strength = Math.max(
           current.strength,
@@ -250,11 +260,16 @@ export function fuseGatedHybridSearchEvidence(
     const trustedTagExact =
       tagsForPhoto?.trustedExact ||
       exact.some((row) => row.source === "tag" && row.exact);
-    const independentExact = exact.some(
-      (row) =>
-        row.source !== "autoTag" &&
-        (row.source !== "tag" || (row.exact && tagsForPhoto?.trusted))
+    const autoTagExact = exact.some(
+      (row) => row.source === "autoTag" && row.exact
     );
+    const independentExact =
+      autoTagExact ||
+      exact.some(
+        (row) =>
+          row.source !== "autoTag" &&
+          (row.source !== "tag" || (row.exact && tagsForPhoto?.trusted))
+      );
     const primarySimilarity =
       semantic?.primarySimilarity ?? semantic?.similarity ?? 0;
     const isStrong =
@@ -300,7 +315,8 @@ export function fuseGatedHybridSearchEvidence(
     const sources = new Set<SearchEvidenceSource>(
       exact.map((row) => row.source)
     );
-    if (semantic) {
+    const semanticMatch = isStrong || isTagRescued;
+    if (semanticMatch) {
       sources.add("ai");
     }
     if (hasUsableTag && !tagsForPhoto?.trusted) {
@@ -314,17 +330,17 @@ export function fuseGatedHybridSearchEvidence(
       if (!tagsForPhoto?.trusted) {
         diagnostics.autoTagRescued++;
       }
-    } else if (semantic && hasUsableTag) {
+    } else if (semanticMatch && hasUsableTag) {
       diagnostics.tagSupportedAccepted++;
-    } else if (semantic) {
+    } else if (semanticMatch) {
       diagnostics.semanticOnlyAccepted++;
     }
 
     const hybridEvidence: HybridEvidenceKind[] = [];
-    if (semantic) {
+    if (semanticMatch) {
       hybridEvidence.push("semantic");
     }
-    if (hasUsableTag || trustedTagExact) {
+    if (hasUsableTag || trustedTagExact || autoTagExact) {
       hybridEvidence.push("tag");
     }
     results.push({

@@ -1,4 +1,40 @@
 import { randomUUID } from "node:crypto";
+import {
+  SEARCH_RESULT_SOURCES,
+  type SearchResultSource,
+  type SearchSourceSummary,
+} from "@/types/photo";
+
+const SOURCE_VIEWS = ["all", ...SEARCH_RESULT_SOURCES] as const;
+type SearchSourceIds = Record<keyof SearchSourceSummary, Set<number>>;
+
+export function summarizeSearchSources(
+  results: { id: number; matchedSources: SearchResultSource[] }[],
+  exact: Record<keyof SearchSourceSummary, boolean>,
+  session?: SearchSession | null
+): SearchSourceSummary {
+  const ids = session?.sourceIds ?? {
+    all: new Set<number>(),
+    tag: new Set<number>(),
+    semantic: new Set<number>(),
+    other: new Set<number>(),
+  };
+  for (const result of results) {
+    ids.all.add(result.id);
+    for (const source of result.matchedSources) {
+      ids[source].add(result.id);
+    }
+  }
+  if (session) {
+    session.sourceIds = ids;
+  }
+  return Object.fromEntries(
+    SOURCE_VIEWS.map((view) => [
+      view,
+      { count: ids[view].size, exact: exact[view] },
+    ])
+  ) as SearchSourceSummary;
+}
 
 export interface SearchSession {
   candidateDepth: number;
@@ -9,6 +45,7 @@ export interface SearchSession {
   rankedPool: SearchSessionResult[];
   responseBase?: Record<string, unknown>;
   snapshotVersion: string;
+  sourceIds?: SearchSourceIds;
   tagEvidence?: unknown;
   upstreamHasMore: boolean;
 }

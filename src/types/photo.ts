@@ -5,19 +5,35 @@ import type {
 
 export const MAX_PHOTO_IDS_PER_REQUEST = 1000;
 
-export type SearchMatch =
+export const SEARCH_RESULT_SOURCES = ["tag", "semantic", "other"] as const;
+export type SearchResultSource = (typeof SEARCH_RESULT_SOURCES)[number];
+export type SearchSourceSummary = Record<
+  "all" | SearchResultSource,
+  { count: number; exact: boolean }
+>;
+
+export interface SearchTagMatch {
+  name: string;
+  origin: "manual" | "auto";
+  userConfirmed: boolean;
+}
+
+export type SearchMatch = (
   | { kind: "color"; score: number }
   | { kind: "exact"; source: "filename" | "person" | "tag" }
   | {
       kind: "hybrid";
       evidence: ("semantic" | "tag")[];
+      exactTags?: SearchTagMatch[];
+      tagOrigin?: "manual" | "auto";
       tagNames: string[];
       /** 语义证据存在时的余弦相似度（用于归一化角标百分比） */
       score?: number;
     }
   | { kind: "tagFilter"; origin: "manual" | "auto" }
   | { kind: "image"; score: number }
-  | { kind: "semantic"; score: number };
+  | { kind: "semantic"; score: number }
+) & { metadataSources?: ("filename" | "person")[] };
 
 export interface GifMetadata {
   animationDurationMs?: number | null;
@@ -112,6 +128,7 @@ export interface SearchResponse {
   };
   semanticRequired?: boolean;
   snapshotVersion?: string;
+  sources?: SearchSourceSummary;
   timeFilter?: {
     dateFrom: string;
     dateTo: string;

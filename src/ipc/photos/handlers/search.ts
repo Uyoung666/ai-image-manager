@@ -74,11 +74,19 @@ import {
 import {
   appendToFrozenSearchPool,
   createSearchFingerprint,
+  type SearchSession,
   SearchSessionStore,
+  summarizeSearchSources,
   takeFrozenSearchPage,
 } from "@/services/search-session";
 import { getTagSearchRevision } from "@/services/tag-search-revision";
-import type { SearchMatch, SearchResponse } from "@/types/photo";
+import type {
+  SearchMatch,
+  SearchResponse,
+  SearchResultSource,
+  SearchSourceSummary,
+  SearchTagMatch,
+} from "@/types/photo";
 import {
   COLOR_MATCH_MAX_DISTANCE_SQUARED,
   colorDistanceToMatchScore,
@@ -159,44 +167,120 @@ function isExactSource(
 }
 
 function toSearchMatch(
-  result: GatedHybridResult | HybridSearchResult
+  result: GatedHybridResult | HybridSearchResult,
+  exactTags: SearchTagMatch[],
+  metadataSources: NonNullable<SearchMatch["metadataSources"]>
 ): SearchMatch {
-  if ("hybridEvidence" in result) {
-    if (result.hybridEvidence.length > 0) {
-      return {
-        kind: "hybrid",
-        evidence: result.hybridEvidence,
-        tagNames: result.tagNames,
-        ...(result.hybridEvidence.includes("semantic")
-          ? { score: result.similarity }
-          : {}),
-      };
-    }
-    return isExactSource(result._source)
-      ? { kind: "exact", source: result._source }
-      : { kind: "semantic", score: result.similarity };
+  const metadata = metadataSources.length ? { metadataSources } : {};
+  const hybrid = "hybridEvidence" in result ? result : undefined;
+  const tagNames = [
+    ...new Set([
+      ...exactTags.map(({ name }) => name),
+      ...(hybrid?.tagNames ?? []),
+    ]),
+  ];
+  if (tagNames.length) {
+    const semantic = result.evidence.includes("ai");
+    const trusted = exactTags.length
+      ? exactTags.some((tag) => tag.origin === "manual" || tag.userConfirmed)
+      : result.evidence.includes("tag");
+    return {
+      ...metadata,
+      kind: "hybrid",
+      evidence: semantic ? ["tag", "semantic"] : ["tag"],
+      tagNames,
+      ...(exactTags.length ? { exactTags } : {}),
+      tagOrigin: trusted ? "manual" : "auto",
+      ...(semantic ? { score: result.similarity } : {}),
+    };
   }
-  return result._source === "ai" || result._source === "autoTag"
-    ? { kind: "semantic", score: result.similarity }
-    : { kind: "exact", source: result._source };
+  if (result.evidence.includes("ai")) {
+    return hybrid
+      ? {
+          ...metadata,
+          kind: "hybrid",
+          evidence: ["semantic"],
+          tagNames: [],
+          score: result.similarity,
+        }
+      : { ...metadata, kind: "semantic", score: result.similarity };
+  }
+  return isExactSource(result._source)
+    ? {
+        ...(metadataSources.length > 1 ? metadata : {}),
+        kind: "exact",
+        source: result._source,
+      }
+    : { ...metadata, kind: "semantic", score: result.similarity };
+}
+
+function describeSearchResult(
+  result: GatedHybridResult | HybridSearchResult,
+  tagsForPhoto: NonNullable<ExactSearchEvidence["tag"]>[]
+) {
+  const exactTags = tagsForPhoto.map(({ name, origin, userConfirmed }) => ({
+    name,
+    origin,
+    userConfirmed,
+  }));
+  const metadataSources = result.evidence.filter(
+    (kind) => kind === "person" || kind === "filename"
+  );
+  const matchedSources: SearchResultSource[] = [];
+  if (exactTags.length) {
+    matchedSources.push("tag");
+  }
+  if (result.evidence.includes("ai")) {
+    matchedSources.push("semantic");
+  }
+  if (metadataSources.length) {
+    matchedSources.push("other");
+  }
+  const trusted = exactTags.some(
+    (tag) => tag.origin === "manual" || tag.userConfirmed
+  );
+  return {
+    match: toSearchMatch(result, exactTags, metadataSources),
+    matchedSources,
+    tagTier: trusted ? 2 : Number(exactTags.length > 0),
+    tagConfidence: tagsForPhoto.reduce(
+      (max, tag) => Math.max(max, tag.confidence ?? 0),
+      0
+    ),
+  };
 }
 
 function withoutInternalSearchScores<
   T extends {
     exactMatch?: boolean;
+    matchedSources?: SearchResultSource[];
     rankScore?: number;
+    tagConfidence?: number;
+    tagTier?: number;
     score?: number;
     similarity?: number;
   },
 >(
   results: T[]
-): Omit<T, "exactMatch" | "rankScore" | "score" | "similarity">[] {
+): Omit<
+  T,
+  | "exactMatch"
+  | "matchedSources"
+  | "rankScore"
+  | "score"
+  | "similarity"
+  | "tagConfidence"
+  | "tagTier"
+>[] {
   return results.map(
     ({
       exactMatch: _exactMatch,
+      matchedSources: _matchedSources,
       rankScore: _rankScore,
       score: _score,
       similarity: _similarity,
+      tagConfidence: _tagConfidence,
+      tagTier: _tagTier,
       ...result
     }) => result
   );
@@ -489,6 +573,7 @@ async function performCompoundSearch(
     cursor,
     limit,
     offset,
+    source,
   } = input;
   checkSearch(execution);
   const vectorRevision = getVectorSearchRevision();
@@ -618,11 +703,13 @@ async function performCompoundSearch(
     base: R,
     upstreamHasMore: boolean,
     candidateDepth = resultWindowEnd,
-    retainSession = true
+    retainSession = true,
+    summarize?: (session?: SearchSession) => SearchSourceSummary
   ) => {
     if (!retainSession) {
       return {
         ...base,
+        sources: summarize?.(),
         results: hydratePage(allResults.slice(offset, offset + limit)),
         total: allResults.length,
         totalExact: false,
@@ -647,6 +734,7 @@ async function performCompoundSearch(
     session.lastAccess = Date.now();
     session.responseBase = {
       ...base,
+      sources: summarize?.(session),
       total: session.emittedIds.size + session.rankedPool.length,
     };
     session.tagEvidence ??= searchSessionTagEvidence;
@@ -965,10 +1053,8 @@ async function performCompoundSearch(
 
     // ── 提取原始查询中的潜在专有名词 token ─────────────────────
     // 保留完整正向描述和显式分词，不拆解中文词语内部字符。
-    const positiveNames = extractNegativeClauses(q).positiveText.replace(
-      /[“”"']/g,
-      " "
-    );
+    const { positiveText, negativeTerms } = extractNegativeClauses(q);
+    const positiveNames = positiveText.replace(/[“”"']/g, " ");
     const nameTokens = [
       ...new Set([
         ...quotedNames,
@@ -979,6 +1065,18 @@ async function performCompoundSearch(
       .replace(/[“”"]/g, " ")
       .trim()
       .replace(WHITESPACE_RE, " ");
+    const normalizeName = (name: string) => name.trim().toLocaleLowerCase();
+    const normalizedExactQuery = normalizeName(q.replace(/^[“"]|[”"]$/g, ""));
+    const quotedExactNames = new Set(quotedNames.map(normalizeName));
+    const isFullMatch = (name: string) => {
+      const normalized = normalizeName(name);
+      return (
+        normalized === normalizedExactQuery || quotedExactNames.has(normalized)
+      );
+    };
+    const isFullAutoTagMatch = (name: string) =>
+      negativeTerms.length === 0 &&
+      normalizeName(name) === normalizedExactQuery;
     const literalContains = (field: Parameters<typeof like>[0], text: string) =>
       sql`${field} LIKE ${`%${text.replace(/[\\%_]/g, "\\$&")}%`} ESCAPE ${"\\"}`;
     // 构建 OR LIKE 条件：column LIKE '%token1%' OR column LIKE '%token2%' ...
@@ -998,8 +1096,16 @@ async function performCompoundSearch(
     }
 
     // Keep these synchronous collectors reusable for a changed-data read snapshot.
-    const collectTags = () =>
-      db
+    const collectTags = () => {
+      // SQLite LIKE only folds ASCII case. Resolve normalized names in the tag
+      // dictionary as well, so full matches reach the same filter and snapshot.
+      const exactTagIds = db
+        .select({ id: tags.id, name: tags.name })
+        .from(tags)
+        .all()
+        .filter((tag) => isFullMatch(tag.name))
+        .map((tag) => tag.id);
+      return db
         .select({
           id: photos.id,
           name: tags.name,
@@ -1013,10 +1119,14 @@ async function performCompoundSearch(
         .where(
           and(
             scopePredicate,
-            or(...buildTokenConditions(nameTokens, tags.name, literalQuery))
+            or(
+              ...buildTokenConditions(nameTokens, tags.name, literalQuery),
+              exactTagIds.length ? inArray(tags.id, exactTagIds) : undefined
+            )
           )
         )
         .all();
+    };
     const collectFilenames = () => {
       // Glob queries already took the local path; quotes use literal LIKE.
       if (!FTS5_QUOTE_RE.test(q)) {
@@ -1248,7 +1358,9 @@ async function performCompoundSearch(
         const allowedTagRows = tagPhotoRows.filter((row) =>
           scopeById.has(row.id)
         );
-        searchSessionTagEvidence = allowedTagRows;
+        if (settled[1].status === "fulfilled") {
+          searchSessionTagEvidence = allowedTagRows;
+        }
         const filenamePhotoRows =
           settled[2].status === "fulfilled"
             ? (settled[2].value as { id: number; filename?: string }[])
@@ -1283,19 +1395,6 @@ async function performCompoundSearch(
         }
 
         const rankingStarted = performance.now();
-        const normalizedExactQuery = q
-          .trim()
-          .replace(/^[“"]|[”"]$/g, "")
-          .toLocaleLowerCase();
-        const isFullMatch = (value: string): boolean => {
-          const normalized = value.trim().toLocaleLowerCase();
-          return (
-            normalized === normalizedExactQuery ||
-            quotedNames.some(
-              (name) => name.trim().toLocaleLowerCase() === normalized
-            )
-          );
-        };
         const semanticPhotoIds = new Set(
           aiResults.map(({ photoId }) => photoId)
         );
@@ -1321,7 +1420,8 @@ async function performCompoundSearch(
             SEARCH_PIPELINE_VERSION === "hybrid-v3"
               ? new Set<number>()
               : semanticPhotoIds,
-            isFullMatch
+            isFullMatch,
+            isFullAutoTagMatch
           ),
           ...filenamePhotoRows
             .filter((row) => scopeById.has(row.id))
@@ -1368,14 +1468,28 @@ async function performCompoundSearch(
           results: rerankedList,
           diagnostics: gated?.diagnostics,
         }));
+        const exactTagsByPhoto = new Map<
+          number,
+          NonNullable<ExactSearchEvidence["tag"]>[]
+        >();
+        for (const { photoId, tag } of exactEvidence) {
+          if (tag) {
+            const matches = exactTagsByPhoto.get(photoId) ?? [];
+            matches.push(tag);
+            exactTagsByPhoto.set(photoId, matches);
+          }
+        }
         const combined = rerankedList.flatMap((result) => {
           const photo = scopeById.get(result.photoId);
           return photo
             ? [
                 {
                   ...photo,
+                  ...describeSearchResult(
+                    result,
+                    exactTagsByPhoto.get(result.photoId) ?? []
+                  ),
                   exactMatch: result.exact,
-                  match: toSearchMatch(result),
                   rankScore: result.rankScore,
                   similarity: result.similarity,
                 },
@@ -1384,8 +1498,16 @@ async function performCompoundSearch(
         });
         combined.sort(
           (left, right) =>
+            right.tagTier - left.tagTier ||
             Number(right.exactMatch) - Number(left.exactMatch) ||
+            (right.tagTier === 2
+              ? Number(right.matchedSources.includes("semantic")) -
+                Number(left.matchedSources.includes("semantic"))
+              : 0) ||
             right.rankScore - left.rankScore ||
+            (right.tagTier === 1
+              ? right.tagConfidence - left.tagConfidence
+              : 0) ||
             right.similarity - left.similarity ||
             (right.fileDate ?? 0) - (left.fileDate ?? 0) ||
             left.id - right.id
@@ -1426,17 +1548,21 @@ async function performCompoundSearch(
         if (changed) {
           incompleteReason = "changed";
         }
+        const visible = source
+          ? combined.filter((row) => row.matchedSources.includes(source))
+          : combined;
+        const canExpand =
+          Boolean(aiSearch?.hasMore) &&
+          (source === undefined || source === "semantic");
         const emitted = activeSearchSession?.emittedIds ?? new Set<number>();
         const availableIds = new Set([
           ...(activeSearchSession?.rankedPool.map((row) => row.id) ?? []),
-          ...combined
-            .filter((row) => !emitted.has(row.id))
-            .map((row) => row.id),
+          ...visible.filter((row) => !emitted.has(row.id)).map((row) => row.id),
         ]);
         const actualDepth = aiSearch?.candidateDepth ?? candidateDepth;
         if (
           !incompleteReason &&
-          aiSearch?.hasMore &&
+          canExpand &&
           availableIds.size < (activeSearchSession ? limit : offset + limit) &&
           actualDepth < allowedPhotoIds.length
         ) {
@@ -1446,14 +1572,28 @@ async function performCompoundSearch(
           );
           return null;
         }
+        const semanticExact =
+          !(incompleteReason || aiSearch?.hasMore) &&
+          (!semanticRequired || semantic.state === "ready");
+        const exactTotals = {
+          all: semanticExact,
+          tag: !changed && settled[1].status === "fulfilled",
+          semantic: semanticExact,
+          other:
+            !changed &&
+            settled[2].status === "fulfilled" &&
+            settled[3].status === "fulfilled",
+        };
         execution.snapshotValidated = true;
         return finalizeSearchPage(
-          withoutInternalSearchScores(combined),
+          withoutInternalSearchScores(visible),
           {
             query: q,
             semanticRequired,
-            total: combined.length,
-            totalExact: !(incompleteReason || aiSearch?.hasMore),
+            total: visible.length,
+            totalExact: source
+              ? exactTotals[source]
+              : !(incompleteReason || aiSearch?.hasMore),
             completion: incompleteReason
               ? ("partial" as const)
               : ("complete" as const),
@@ -1466,9 +1606,10 @@ async function performCompoundSearch(
               ? { timeFilter: timeFilterToDateRange(rewrittenTimeFilter) }
               : {}),
           },
-          Boolean(aiSearch?.hasMore),
+          canExpand,
           actualDepth,
-          !changed
+          !changed,
+          (session) => summarizeSearchSources(combined, exactTotals, session)
         );
       });
       if (page) {
@@ -1598,7 +1739,12 @@ export const searchCompound = os
             !input.colorHex &&
             !HEX_COLOR_QUERY_RE.test(input.query?.trim() ?? "")),
         ...(deadlineExceeded
-          ? { incompleteReason: "deadline" as const, totalExact: false }
+          ? {
+              incompleteReason: "deadline" as const,
+              totalExact: input.source
+                ? Boolean(response.sources?.[input.source].exact)
+                : false,
+            }
           : {}),
         completion: deadlineExceeded
           ? "partial"

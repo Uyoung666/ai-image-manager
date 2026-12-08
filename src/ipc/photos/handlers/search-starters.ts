@@ -10,6 +10,7 @@ export const SearchStartersSchema = z.object({
   history: z.array(z.string().max(500)).max(20).default([]),
   filters: CompoundSearchSchema.omit({
     query: true,
+    source: true,
     colorHex: true,
     requestId: true,
     cursor: true,

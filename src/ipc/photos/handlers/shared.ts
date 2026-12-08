@@ -5,7 +5,10 @@ import {
 } from "@/lib/folder-appearance";
 import type { ScoringOptions } from "@/services/ai/query-parser";
 import { LIBRARY_SOURCE_STATUSES } from "@/types/library-reliability";
-import { MAX_PHOTO_IDS_PER_REQUEST } from "@/types/photo";
+import {
+  MAX_PHOTO_IDS_PER_REQUEST,
+  SEARCH_RESULT_SOURCES,
+} from "@/types/photo";
 
 const LibraryStatusSchema = z.enum([
   ...LIBRARY_SOURCE_STATUSES,
@@ -103,6 +106,7 @@ export const CompoundSearchSchema = z.object({
   requestId: z.string().uuid().optional(),
   libraryStatus: LibraryStatusSchema.optional(),
   query: z.string().optional(),
+  source: z.enum(SEARCH_RESULT_SOURCES).optional(),
   colorHex: z.string().optional(),
   dateFrom: z.number().optional(),
   dateMonth: z.number().int().min(1).max(12).optional(),

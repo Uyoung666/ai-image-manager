@@ -116,6 +116,115 @@ const emptySemanticResult = {
 };
 
 describe("search correctness", () => {
+  it("pages every same-name tag without vectors and can filter the full result set", async () => {
+    state.coverage = "unavailable";
+    const tag = db.insert(tags).values({ name: "阴天" }).returning().get();
+    sqlite.exec(`
+      WITH RECURSIVE ids(id) AS (VALUES(4) UNION ALL SELECT id + 1 FROM ids WHERE id < 107)
+      INSERT INTO photos (id, filename, path, created_at)
+      SELECT id, 'weather-' || id || '.jpg', '/weather/' || id || '.jpg', 1 FROM ids;
+      INSERT INTO photos (id, filename, path, created_at) VALUES (108, '阴天.jpg', '/weather/filename.jpg', 1);
+    `);
+    sqlite
+      .prepare(`
+      INSERT INTO photo_tags (photo_id, tag_id, origin, confidence, user_confirmed, is_confirmed)
+      SELECT id, ?, CASE WHEN id = 1 THEN 'manual' ELSE 'auto' END,
+        CASE id % 3 WHEN 0 THEN 0.3 WHEN 1 THEN 0.65 ELSE 0.95 END,
+        id = 2, id % 3 = 2
+      FROM photos WHERE id <= 107
+    `)
+      .run(tag.id);
+    const { searchCompound } = await import("@/ipc/photos/handlers/search");
+    const all = await call(searchCompound, { query: "阴天" });
+    expect(all.results.slice(0, 2).map(({ id }) => id)).toEqual([2, 1]);
+    expect(all.sources).toEqual({
+      all: { count: 107, exact: false },
+      tag: { count: 106, exact: true },
+      semantic: { count: 0, exact: false },
+      other: { count: 1, exact: true },
+    });
+    expect(all.results[2].match).toMatchObject({
+      kind: "hybrid",
+      evidence: ["tag"],
+      tagOrigin: "auto",
+      exactTags: [{ name: "阴天", origin: "auto", userConfirmed: false }],
+    });
+    const first = await call(searchCompound, { query: "阴天", source: "tag" });
+    const last = await call(searchCompound, {
+      query: "阴天",
+      source: "tag",
+      cursor: first.nextCursor ?? undefined,
+    });
+    expect(first.results).toHaveLength(100);
+    expect(last.results).toHaveLength(6);
+    expect(
+      new Set([...first.results, ...last.results].map(({ id }) => id)).size
+    ).toBe(106);
+    expect(last).toMatchObject({
+      hasMore: false,
+      total: 106,
+      totalExact: true,
+    });
+    expect(last.sources).toEqual(first.sources);
+    const other = await call(searchCompound, {
+      query: "阴天",
+      source: "other",
+    });
+    expect(other.results.map(({ id }) => id)).toEqual([108]);
+    const filtered = await call(searchCompound, {
+      query: "阴天",
+      cameraModel: "Nikon",
+    });
+    expect(filtered.results.map(({ id }) => id)).toEqual([2]);
+    expect(state.search).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it("offers overlapping tag and semantic views, excluding weak and partial tag evidence", async () => {
+    const tag = db.insert(tags).values({ name: "阴天" }).returning().get();
+    const partial = db
+      .insert(tags)
+      .values({ name: "阴天天空" })
+      .returning()
+      .get();
+    db.insert(photoTags)
+      .values([
+        { photoId: 1, tagId: tag.id, origin: "auto", confidence: 0.3 },
+        { photoId: 2, tagId: tag.id, origin: "auto", confidence: 0.6 },
+      ])
+      .run();
+    sqlite.exec(
+      "INSERT INTO photos (id, filename, path, created_at) VALUES (4, 'beach.jpg', '/beach.jpg', 1)"
+    );
+    db.insert(photoTags)
+      .values({ photoId: 4, tagId: partial.id, origin: "auto" })
+      .run();
+    state.search.mockResolvedValue({
+      ...emptySemanticResult,
+      results: [{ photoId: 1, similarity: 0.8 }],
+      supportCandidates: [{ photoId: 2, similarity: 0.01 }],
+      supportCutoff: 0.5,
+      strongCutoff: 0.7,
+      topSimilarity: 0.8,
+    });
+    const { searchCompound } = await import("@/ipc/photos/handlers/search");
+    const mixed = await call(searchCompound, { query: "阴天" });
+    expect(mixed.results.map(({ id }) => id)).toEqual([1, 2]);
+    expect(mixed.sources?.tag.count).toBe(2);
+    expect(mixed.sources?.semantic.count).toBe(1);
+    expect(mixed.results[0].match).toMatchObject({
+      evidence: ["tag", "semantic"],
+    });
+    expect(mixed.results[1].match).toMatchObject({ evidence: ["tag"] });
+    const semantic = await call(searchCompound, {
+      query: "阴天",
+      source: "semantic",
+    });
+    expect(semantic.results.map(({ id }) => id)).toEqual([1]);
+    state.search.mockResolvedValue(emptySemanticResult);
+    const composed = await call(searchCompound, { query: "阴天的海边" });
+    expect(composed.results).toEqual([]);
+  });
+
   it("keeps filename hits when an unrelated photo changes during recall", async () => {
     state.search.mockImplementation(async () => {
       await Promise.resolve();
@@ -550,7 +659,7 @@ describe("search correctness", () => {
           .run();
       }
     });
-    const tag = db.insert(tags).values({ name: "cat" }).returning().get();
+    const tag = db.insert(tags).values({ name: "tabby cat" }).returning().get();
     db.insert(photoTags)
       .values({ photoId: 450, tagId: tag.id, origin: "auto", confidence: 0.9 })
       .run();
@@ -587,7 +696,11 @@ describe("search correctness", () => {
       };
     });
     const { searchCompound } = await import("@/ipc/photos/handlers/search");
-    const result = await call(searchCompound, { query: "cat", limit: 1 });
+    const result = await call(searchCompound, {
+      query: "cat",
+      source: "semantic",
+      limit: 1,
+    });
     expect(depths).toEqual([200, 400, 450]);
     expect(result.results.map((row) => row.id)).toEqual([450]);
     expect(result).toMatchObject({
