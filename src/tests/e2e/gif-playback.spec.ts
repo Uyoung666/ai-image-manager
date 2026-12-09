@@ -1,14 +1,127 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect } from "@playwright/test";
+import { type ElectronApplication, expect, type Page } from "@playwright/test";
 import sharp from "sharp";
 import { waitForHomeWindow } from "./helpers/home-window";
 import { createTestRuntime, launchTestApp, test } from "./helpers/test-runtime";
 
 const GIF_BADGE = /^GIF/;
+const LOADING_PREVIEW = /opacity-0/;
+const DISCOVERY_TAGS = ["GIF测试雨天", "GIF测试海浪"];
+const WINDOW_SIZES = [
+  { width: 720, height: 480 },
+  { width: 900, height: 600 },
+  { width: 1280, height: 800 },
+];
 
-test("GIF card preview and controlled lightbox fit the window size matrix", async () => {
+async function expectSearchGifPreview(app: ElectronApplication, page: Page) {
+  const input = page.locator(".home-search-input");
+  const panel = page.locator('[data-overlay-kind="search-suggestions"]');
+  const discovery = panel.getByRole("region", { name: "探索你的图库" });
+  const first = discovery.getByRole("option", { name: DISCOVERY_TAGS[0] });
+  const second = discovery.getByRole("option", { name: DISCOVERY_TAGS[1] });
+  const preview = discovery.locator('img[src*="/image?"]');
+  await input.click();
+
+  for (const size of [
+    ...WINDOW_SIZES,
+    { width: 900, height: 600, zoom: 1.25 },
+  ]) {
+    await app.evaluate(({ BrowserWindow }, bounds) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      window?.setContentSize(bounds.width, bounds.height);
+      window?.webContents.setZoomFactor("zoom" in bounds ? bounds.zoom : 1);
+    }, size);
+    await expect(first.getByText("GIF", { exact: true })).toBeInViewport();
+    await expect(preview).toHaveCount(0);
+    await first.hover();
+    await expect(preview).toHaveCount(1);
+    await expect(preview).not.toHaveClass(LOADING_PREVIEW);
+    await expect(
+      first.getByText(DISCOVERY_TAGS[0], { exact: true })
+    ).toBeInViewport();
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const panelElement = document.querySelector(
+            '[data-overlay-kind="search-suggestions"]'
+          );
+          const rect = panelElement?.getBoundingClientRect();
+          const main = document.querySelector("main");
+          return Boolean(
+            rect &&
+              rect.left >= -1 &&
+              rect.top >= -1 &&
+              rect.right <= innerWidth + 1 &&
+              rect.bottom <= innerHeight + 1 &&
+              document.documentElement.scrollWidth <= innerWidth + 1 &&
+              main &&
+              main.scrollWidth <= main.clientWidth + 1
+          );
+        })
+      )
+      .toBe(true);
+
+    if (size.width === 1280) {
+      const colors = new Set<number>();
+      await expect
+        .poll(
+          async () => {
+            const screenshot = await preview.screenshot({
+              animations: "allow",
+            });
+            const { data, info } = await sharp(screenshot)
+              .removeAlpha()
+              .raw()
+              .toBuffer({ resolveWithObject: true });
+            const offset =
+              (Math.floor(info.height / 3) * info.width +
+                Math.floor(info.width / 2)) *
+              info.channels;
+            if (data[offset] > 200 && data[offset + 2] < 30) {
+              colors.add(0);
+            }
+            if (data[offset + 2] > 200 && data[offset] < 30) {
+              colors.add(2);
+            }
+            return colors.size;
+          },
+          { intervals: [100] }
+        )
+        .toBe(2);
+      await second.hover();
+      await expect(second.locator('img[src*="/image?"]')).toHaveCount(1);
+      await expect(preview).toHaveCount(1);
+    }
+    await input.hover();
+    await expect(preview).toHaveCount(0);
+  }
+
+  await first.hover();
+  await expect(preview).toHaveCount(1);
+  await page.keyboard.press("ArrowDown");
+  await expect(preview).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await second.hover();
+  // Observe for longer than the intentional hover delay.
+  await page.waitForTimeout(400);
+  await expect(preview).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await first.click();
+  await expect(panel).toHaveCount(0);
+  await expect(input).toHaveValue(`"${DISCOVERY_TAGS[0]}"`);
+  await expect(page.locator('main [data-photo-id][role="option"]')).toHaveCount(
+    1
+  );
+  await page.getByRole("button", { name: "清除搜索", exact: true }).click();
+  await expect(page.locator('main [data-photo-id][role="option"]')).toHaveCount(
+    2
+  );
+  await input.blur();
+}
+
+test("GIF search, gallery and lightbox previews fit the window size matrix", async () => {
   test.setTimeout(120_000);
   const root = createTestRuntime("gif-playback");
   const folder = path.join(root, "images");
@@ -80,7 +193,7 @@ test("GIF card preview and controlled lightbox fit the window size matrix", asyn
     const folderId = await original.getAttribute("data-folder-id");
     const db = new DatabaseSync(
       path.join(profile, "data", "ai-image-manager.db"),
-      { readOnly: true }
+      { timeout: 5000 }
     );
     try {
       await expect
@@ -120,6 +233,14 @@ test("GIF card preview and controlled lightbox fit the window size matrix", asyn
         )
         .toEqual(ids);
       await expect(cards.getByText("来源离线", { exact: true })).toHaveCount(0);
+      for (const [index, name] of DISCOVERY_TAGS.entries()) {
+        const tag = db
+          .prepare("INSERT INTO tags (name, created_at) VALUES (?, ?)")
+          .run(name, Date.now());
+        db.prepare(
+          "INSERT INTO photo_tags (photo_id, tag_id) VALUES (?, ?)"
+        ).run(ids[index], tag.lastInsertRowid);
+      }
     } finally {
       db.close();
     }
@@ -160,11 +281,7 @@ test("GIF card preview and controlled lightbox fit the window size matrix", asyn
         )
       )
       .toEqual([0, 0, 255, 255]);
-    for (const size of [
-      { width: 720, height: 480 },
-      { width: 900, height: 600 },
-      { width: 1280, height: 800 },
-    ]) {
+    for (const size of WINDOW_SIZES) {
       await app.evaluate(({ BrowserWindow }, bounds) => {
         BrowserWindow.getAllWindows()[0]?.setContentSize(
           bounds.width,
@@ -180,6 +297,7 @@ test("GIF card preview and controlled lightbox fit the window size matrix", asyn
     await page.keyboard.press("Escape");
     await expect(canvas).toHaveCount(0);
 
+    await expectSearchGifPreview(app, page);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await app.evaluate(({ BrowserWindow }) => {
       const window = BrowserWindow.getAllWindows()[0];

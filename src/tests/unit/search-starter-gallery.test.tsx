@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SearchStarterGallery } from "@/features/search-bar/SearchStarterGallery";
 import { useGalleryThumbnail } from "@/hooks/useGalleryThumbnail";
 
+vi.mock("@/actions/photo-listing", () => ({
+  photoListingActions: { byIds: vi.fn().mockResolvedValue([]) },
+}));
 vi.mock("@/hooks/useGalleryThumbnail", () => ({
   useGalleryThumbnail: vi.fn(),
 }));

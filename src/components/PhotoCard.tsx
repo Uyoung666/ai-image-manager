@@ -20,7 +20,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useGifHover } from "@/hooks/use-gif-hover";
+import { canHoverGif, useGifHover } from "@/hooks/use-gif-hover";
 import { useGalleryThumbnail } from "@/hooks/useGalleryThumbnail";
 import type { LibraryPhotoStatus } from "@/types/library-reliability";
 import type { SearchMatch } from "@/types/photo";
@@ -335,15 +335,16 @@ export const PhotoCard = memo(function PhotoCard({
   const animatedGif = (animationFrameCount ?? 0) > 1;
   const gifHover = useGifHover(
     animatedGif ? toOriginalMediaUrl(path, thumbnailVersion) : "",
-    animatedGif &&
-      renderImage &&
+    renderImage &&
       requestImage &&
       imageVisible !== false &&
-      !sourceUnavailable &&
-      fileSize !== undefined &&
-      fileSize <= 30 * 1024 ** 2 &&
-      width * height <= 4_000_000 &&
-      width * height * (animationFrameCount ?? 1) <= 100_000_000
+      canHoverGif({
+        animationFrameCount,
+        fileSize,
+        height,
+        sourceStatus,
+        width,
+      })
   );
   const [retryCount, setRetryCount] = useState(0);
   const managed = Boolean(toGalleryThumbnailUrl(id, 256));
@@ -799,7 +800,7 @@ export const PhotoCard = memo(function PhotoCard({
           decoding="async"
           draggable={false}
           height={height}
-          onError={gifHover.stop}
+          onError={gifHover.onError}
           onLoad={gifHover.onLoad}
           src={gifHover.src}
           width={width}

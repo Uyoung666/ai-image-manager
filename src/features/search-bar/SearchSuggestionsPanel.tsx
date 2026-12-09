@@ -81,6 +81,7 @@ export function SearchSuggestionsPanel({
   timePresets,
 }: SearchSuggestionsPanelProps) {
   const { t } = useTranslation();
+  const [starterRefreshCount, setStarterRefreshCount] = useState(0);
   const historyScrollRef = useRef<HTMLDivElement>(null);
   const [historyFade, setHistoryFade] = useState({ top: false, bottom: false });
   const updateHistoryFade = useCallback(() => {
@@ -229,7 +230,10 @@ export function SearchSuggestionsPanel({
                         className="flex shrink-0 items-center gap-1 rounded-[4px] px-1.5 py-1 text-[11px] text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-50"
                         data-search-action
                         disabled={refreshDisabled}
-                        onClick={onRefreshStarters}
+                        onClick={() => {
+                          setStarterRefreshCount((count) => count + 1);
+                          onRefreshStarters();
+                        }}
                         onMouseDown={(event) => event.preventDefault()}
                         type="button"
                       >
@@ -255,6 +259,7 @@ export function SearchSuggestionsPanel({
                   loading={starterLoading}
                   onHighlight={setSuggestionIndex}
                   onSelect={handleSuggestionClick}
+                  refreshCount={starterRefreshCount}
                   status={starterStatus}
                   suggestionIndex={suggestionIndex}
                 />

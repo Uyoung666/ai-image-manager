@@ -40,6 +40,7 @@ vi.mock("@/ipc/manager", () => ({
       },
       faces: { listFaceIdentities: vi.fn().mockResolvedValue([]) },
       photos: {
+        getPhotosByIds: vi.fn().mockResolvedValue([]),
         getImageSearchPreview: vi
           .fn()
           .mockResolvedValue({ dataUrl: null, exists: true }),
