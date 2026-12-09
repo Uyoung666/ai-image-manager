@@ -17,7 +17,10 @@ export function GifPlaybackControls({
   const { t, i18n } = useTranslation();
   const seconds = new Intl.NumberFormat(i18n.language, {
     maximumFractionDigits: 1,
+    minimumFractionDigits: 1,
   });
+  const currentSeconds = seconds.format(player.time / 1000);
+  const totalSeconds = seconds.format(player.duration / 1000);
   const playLabel = t(player.playing ? "gifPause" : "gifPlay");
   return (
     <div
@@ -50,7 +53,7 @@ export function GifPlaybackControls({
             <>
               <input
                 aria-label={t("gifProgress")}
-                aria-valuetext={seconds.format(player.time / 1000)}
+                aria-valuetext={currentSeconds}
                 className="w-28 min-w-0 flex-[1_1_7rem] cursor-pointer accent-primary sm:w-44"
                 max={player.duration}
                 min={0}
@@ -61,9 +64,17 @@ export function GifPlaybackControls({
                 type="range"
                 value={Math.round(player.time / 10) * 10}
               />
-              <span className="whitespace-nowrap tabular-nums">
-                {seconds.format(player.time / 1000)} /{" "}
-                {seconds.format(player.duration / 1000)} s
+              <span className="grid whitespace-nowrap text-right tabular-nums">
+                {/* Size the label for the longest elapsed time. */}
+                <span
+                  aria-hidden="true"
+                  className="invisible col-start-1 row-start-1"
+                >
+                  {totalSeconds} / {totalSeconds} s
+                </span>
+                <span className="col-start-1 row-start-1">
+                  {currentSeconds} / {totalSeconds} s
+                </span>
               </span>
               <Tooltip>
                 <TooltipTrigger asChild>

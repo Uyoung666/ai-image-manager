@@ -1,7 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { type ElectronApplication, expect, type Page } from "@playwright/test";
+import {
+  type ElectronApplication,
+  expect,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import sharp from "sharp";
 import { waitForHomeWindow } from "./helpers/home-window";
 import { createTestRuntime, launchTestApp, test } from "./helpers/test-runtime";
@@ -14,6 +19,32 @@ const WINDOW_SIZES = [
   { width: 900, height: 600 },
   { width: 1280, height: 800 },
 ];
+
+async function expectStableProgressBounds(progress: Locator) {
+  const measure = () =>
+    progress.evaluate((element) => {
+      const { left, width } = element.getBoundingClientRect();
+      return {
+        left,
+        width,
+        labelWidth: element.nextElementSibling?.getBoundingClientRect().width,
+        toolbarWidth: element.parentElement?.getBoundingClientRect().width,
+      };
+    });
+  const seek = async (time: string) => {
+    await progress.fill(time);
+    await expect(progress).toHaveAttribute(
+      "aria-valuetext",
+      (Number(time) / 1000).toFixed(1)
+    );
+  };
+  await seek("900");
+  const bounds = await measure();
+  for (const time of ["1000", "1100", "9900", "10000", "10100"]) {
+    await seek(time);
+    expect(await measure(), `progress bounds at ${time} ms`).toEqual(bounds);
+  }
+}
 
 async function expectSearchGifPreview(app: ElectronApplication, page: Page) {
   const input = page.locator(".home-search-input");
@@ -131,15 +162,23 @@ test("GIF search, gallery and lightbox previews fit the window size matrix", asy
   fs.mkdirSync(folder);
   fs.mkdirSync(parent);
   const side = 32;
-  const data = Buffer.alloc(side ** 2 * 3 * 2);
-  for (let pixel = 0; pixel < side ** 2; pixel++) {
-    data[pixel * 3] = 255;
-    data[(side ** 2 + pixel) * 3 + 2] = 255;
+  const delays = Array.from({ length: 22 }, (_, i) => (i % 2 ? 700 : 300));
+  const data = Buffer.alloc(side ** 2 * 3 * delays.length);
+  for (let frame = 0; frame < delays.length; frame++) {
+    const channel = frame % 2 ? 2 : 0;
+    for (let pixel = 0; pixel < side ** 2; pixel++) {
+      data[(frame * side ** 2 + pixel) * 3 + channel] = 255;
+    }
   }
   const gif = await sharp(data, {
-    raw: { width: side, height: side * 2, channels: 3, pageHeight: side },
+    raw: {
+      width: side,
+      height: side * delays.length,
+      channels: 3,
+      pageHeight: side,
+    },
   })
-    .gif({ delay: [300, 700], loop: 0 })
+    .gif({ delay: delays, loop: 0 })
     .toBuffer();
   fs.writeFileSync(path.join(folder, "rain.gif"), gif);
   fs.writeFileSync(path.join(folder, "waves.gif"), gif);
@@ -292,6 +331,7 @@ test("GIF search, gallery and lightbox previews fit the window size matrix", asy
       await expect(
         page.getByRole("button", { name: "播放 GIF", exact: true })
       ).toBeInViewport();
+      await expectStableProgressBounds(progress);
     }
     await progress.focus();
     await page.keyboard.press("Escape");
@@ -314,6 +354,8 @@ test("GIF search, gallery and lightbox previews fit the window size matrix", asy
     await manualPlay.click();
     await expect(canvas).toBeVisible();
     await expect(progress).toBeInViewport();
+    await page.getByRole("button", { name: "暂停 GIF" }).click();
+    await expectStableProgressBounds(progress);
   } finally {
     await app.close();
   }
