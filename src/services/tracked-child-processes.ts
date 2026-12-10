@@ -21,6 +21,11 @@ export function trackChildProcess<T extends ChildProcess>(child: T): T {
   child.on("exit", () => {
     trackedChildren.delete(child);
   });
+  child.on("error", () => {
+    if (child.pid === undefined) {
+      trackedChildren.delete(child);
+    }
+  });
   // An in-flight AI warmup can fork again after its previous worker is killed.
   // Keep late forks tracked, but terminate them rather than orphaning them when
   // the main process exits. A failed kill remains visible to the final sweep.

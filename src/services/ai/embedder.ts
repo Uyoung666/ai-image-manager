@@ -62,6 +62,7 @@ import {
   wasAutoRepaired,
 } from "./state";
 import { batchSuggestTags, invalidateTagImageVectors } from "./tag-suggester";
+import { runTemporaryEmbedWorker } from "./temporary-embed-worker";
 import {
   buildPhotoIdFilter,
   cleanupOrphanVectors,
@@ -71,6 +72,12 @@ import {
   persistActiveVectorFingerprint,
   withVectorDbOperation,
 } from "./vector-db";
+import {
+  createEmbeddingBatchRecovery,
+  EmbeddingWorkerError,
+  type EmbedWorkerResult as EmbedResult,
+  embeddingWorkerError,
+} from "./worker-failure";
 
 function appendAiWorkerLog(message: string): void {
   try {
@@ -118,168 +125,49 @@ function findWorkerScript(): string {
   throw new Error("embed-worker.mjs not found");
 }
 
-interface EmbedResult {
-  error?: string;
-  errorCode?: string;
-  id: number;
-  stage?: string;
-  vector?: number[];
-}
-
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-interface EmbedWorkerMessage {
-  adapterId?: string;
-  error?: string;
-  file?: string;
-  fingerprint?: string;
-  loaded?: number;
-  percent?: number;
-  results?: EmbedResult[];
-  total?: number;
-  type?: string;
-}
-
-function isEmbedWorkerMessage(message: unknown): message is EmbedWorkerMessage {
-  return typeof message === "object" && message !== null;
-}
-
 function runEmbedBatch(
   batchPhotos: Array<{ id: number; path: string }>,
-  modelPath: string
+  modelPath: string,
+  shouldStop: () => boolean
 ): Promise<EmbedResult[]> {
-  return new Promise((resolve, reject) => {
-    const adapter = getActiveEmbeddingWorkerAdapter(modelPath);
-    const workerScript = findWorkerScript();
-
-    appendAiWorkerLog(
-      `[Batch Worker] spawn script=${workerScript} modelPath=${modelPath} photos=${batchPhotos.length}`
+  const adapter = getActiveEmbeddingWorkerAdapter(modelPath);
+  const workerScript = findWorkerScript();
+  const cacheDir = path.join(getDataPath(), "thumbnails");
+  appendAiWorkerLog(`[Batch Worker] spawn photos=${batchPhotos.length}`);
+  let child: ReturnType<typeof fork>;
+  try {
+    child = trackChildProcess(
+      fork(workerScript, [], { stdio: ["ignore", "pipe", "pipe", "ipc"] })
     );
-    console.log(
-      `[AI] Forking worker for ${batchPhotos.length} photos: ${workerScript}`
-    );
-
-    const child = trackChildProcess(
-      fork(workerScript, [], {
-        stdio: ["ignore", "pipe", "pipe", "ipc"],
-        timeout: WORKER_TIMEOUT,
-      })
-    );
-    captureWorkerOutput(child, "embedder-worker");
-
-    let stderr = "";
-    let resolved = false;
-
-    const timeout = setTimeout(() => {
-      if (!resolved) {
-        resolved = true;
-        child.kill();
-        reject(
-          new Error(
-            `Worker timed out after ${WORKER_TIMEOUT}ms: ${stderr.slice(-300)}`
-          )
-        );
-      }
-    }, WORKER_TIMEOUT);
-
-    child.stderr?.on("data", (data: Buffer) => {
-      stderr += data.toString();
-      const line = data.toString().trim();
-      if (line) {
-        appendAiWorkerLog(`[Batch Worker] stderr ${line}`);
-      }
-    });
-
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Worker protocol handling must keep all terminal and progress states synchronized.
-    child.on("message", (rawMessage: unknown) => {
-      if (!isEmbedWorkerMessage(rawMessage)) {
-        return;
-      }
-      const msg = rawMessage;
-      if (msg.type === "init-progress") {
-        const loaded = Number(msg.loaded ?? 0);
-        const total = Number(msg.total ?? 0);
-        const rawPercent = Math.max(1, Math.min(99, Number(msg.percent ?? 1)));
-        const prev = currentProgress.downloadPercent ?? 0;
-        const downloadPercent = rawPercent > prev ? rawPercent : prev;
-        setCurrentProgress({
-          ...currentProgress,
-          phase: "loading",
-          currentFile: msg.file ?? "SigLIP model",
-          downloadPercent,
-        });
-        if (total > 0) {
-          console.log(
-            `[AI] SigLIP download ${downloadPercent}% (${loaded}/${total})`
-          );
-        }
-        return;
-      }
-      if (msg.type === "ready") {
-        child.send({ type: "embed", photos: batchPhotos });
-        return;
-      }
-      if (msg.type === "init-error" && !resolved) {
-        appendAiWorkerLog(
-          `[Batch Worker] init-error ${msg.error || "Worker init failed"}`
-        );
-        resolved = true;
-        clearTimeout(timeout);
-        reject(new Error(msg.error || "Worker init failed"));
-        return;
-      }
-      if (msg.type === "result" && !resolved) {
-        if (
-          msg.adapterId !== adapter.adapterId ||
-          msg.fingerprint !== adapter.fingerprint
-        ) {
-          resolved = true;
-          clearTimeout(timeout);
-          reject(new Error("Stale image embedding worker result discarded"));
-          return;
-        }
-        const results = msg.results ?? [];
-        appendAiWorkerLog(
-          `[Batch Worker] result ok=${results.filter((r) => r.vector && r.vector.length > 0).length} errors=${results
-            .filter((r) => r.error)
-            .map((r) => `${r.id}:${r.error}`)
-            .join(" | ")
-            .slice(0, 1000)}`
-        );
-        resolved = true;
-        clearTimeout(timeout);
-        resolve(results);
-      }
-    });
-
-    child.on("close", (code) => {
-      if (!resolved) {
-        resolved = true;
-        clearTimeout(timeout);
-        reject(
-          new Error(
-            `Worker exited unexpectedly (code ${code}): ${stderr.slice(-500) || "no stderr"}`
-          )
-        );
-      }
-    });
-
-    child.on("error", (err) => {
-      if (!resolved) {
-        resolved = true;
-        clearTimeout(timeout);
-        reject(err);
-      }
-    });
-
-    child.send({
-      type: "init",
-      cacheDir: path.join(getDataPath(), "thumbnails"),
-      adapter,
-      execution: { provider: "cpu", intraOpNumThreads: 1 },
-    });
+  } catch (error) {
+    throw embeddingWorkerError(getErrorMessage(error));
+  }
+  captureWorkerOutput(child, "embedder-worker");
+  return runTemporaryEmbedWorker(child, {
+    adapterId: adapter.adapterId,
+    fingerprint: adapter.fingerprint,
+    cacheDir,
+    init: { adapter, execution: { provider: "cpu", intraOpNumThreads: 1 } },
+    log: appendAiWorkerLog,
+    onProgress: (message) => {
+      const percent = Math.max(1, Math.min(99, Number(message.percent ?? 0)));
+      setCurrentProgress({
+        ...currentProgress,
+        phase: "loading",
+        currentFile: message.file ?? "SigLIP model",
+        downloadPercent: Math.max(
+          percent,
+          currentProgress.downloadPercent ?? 0
+        ),
+      });
+    },
+    photos: batchPhotos,
+    shouldStop,
+    timeoutMs: WORKER_TIMEOUT,
   });
 }
 
@@ -854,7 +742,7 @@ async function runEmbedding(
       }, 300);
 
       try {
-        await initWorkerPool(modelPath, attemptUseGPU);
+        await initWorkerPool(modelPath, attemptUseGPU, shouldStopRun);
       } finally {
         clearInterval(poolProgressInterval);
         // Mark init complete at 100%
@@ -951,6 +839,9 @@ async function runEmbedding(
       }
     } catch (poolErr: unknown) {
       diagnosticError = poolErr;
+      if (shouldStopRun()) {
+        return await settleStoppedRun(processed);
+      }
       if (
         isEmbeddingProviderError(poolErr) &&
         useGPU &&
@@ -988,6 +879,10 @@ async function runEmbedding(
         }
       } else {
         console.error("[AI] Worker pool failed:", getErrorMessage(poolErr));
+        if (poolReady || poolErr instanceof EmbeddingWorkerError) {
+          shutdownPool();
+          throw poolErr;
+        }
       }
     }
 
@@ -1003,36 +898,14 @@ async function runEmbedding(
         return await settleStoppedRun(processed);
       }
 
-      async function processBatch(
-        batch: Array<{ id: number; path: string }>
-      ): Promise<number> {
-        if (batch.length === 0) {
-          return 0;
-        }
-
-        try {
-          const results = await runEmbedBatch(batch, modelPath);
-          recordResults(results);
-          if (!isRunWritable(runId)) {
-            return 0;
-          }
-          return await withVectorDbOperation(() =>
-            persistEmbedResults(results)
-          );
-        } catch (err: unknown) {
-          diagnosticError = err;
-          if (batch.length === 1) {
-            console.warn(
-              `[AI] Skipping photo ${batch[0].id} — worker crash: ${getErrorMessage(err)}`
-            );
-            return 0;
-          }
-          const mid = Math.floor(batch.length / 2);
-          const left = await processBatch(batch.slice(0, mid));
-          const right = await processBatch(batch.slice(mid));
-          return left + right;
-        }
-      }
+      const recoverBatch = createEmbeddingBatchRecovery(
+        shouldStopRun,
+        () => false,
+        (attempt, error) =>
+          appendAiWorkerLog(
+            `[Batch Worker] retry attempt=${attempt}: ${getErrorMessage(error)}`
+          )
+      );
       for (let i = 0; i < unprocessed.length; i += BATCH_SIZE) {
         if (shouldStopRun()) {
           console.log("[AI] Embedding stopped by user");
@@ -1048,7 +921,16 @@ async function runEmbedding(
           loadingStartedAt: null,
         });
         onProgress?.(currentProgress);
-        const batchCount = await processBatch(batch);
+        const results = await recoverBatch(batch, (photos) =>
+          runEmbedBatch(photos, modelPath, shouldStopRun)
+        );
+        if (shouldStopRun()) {
+          break;
+        }
+        recordResults(results);
+        const batchCount = await withVectorDbOperation(() =>
+          persistEmbedResults(results)
+        );
         processed += batchCount;
         if (batchCount < batch.length) {
           console.warn(`[AI] Batch: ${batchCount}/${batch.length} succeeded`);
@@ -1249,19 +1131,20 @@ async function runEmbedding(
     if (!isCurrentEmbeddingRun(runId)) {
       return 0;
     }
-    if (getAiControlState() === "cancelling") {
+    if (shouldStopRun()) {
       return await settleStoppedRun(0);
     }
     const message = getErrorMessage(err);
     diagnosticError = err;
     diagnosticProgress = currentProgress;
     setCurrentProgress({
-      processed: 0,
-      total: 0,
+      processed: currentProgress.processed,
+      total: currentProgress.total,
       phase: "error",
       currentFile: "",
       downloadPercent: undefined,
       error: message,
+      errorCode: err instanceof EmbeddingWorkerError ? err.code : undefined,
     });
     onProgress?.(currentProgress);
     finishRun("idle");

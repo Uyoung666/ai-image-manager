@@ -9,6 +9,7 @@ import type {
 } from "@lancedb/lancedb";
 import type { VectorCompatibility } from "./model-fingerprint";
 import type { CalibrationStatus } from "./threshold-profile";
+import type { EmbeddingWorkerFailureCode } from "./worker-failure";
 
 export interface ActiveEmbeddingRuntime {
   adapterId: string;
@@ -27,6 +28,7 @@ export interface EmbedProgress {
   currentFile: string;
   downloadPercent?: number;
   error?: string;
+  errorCode?: EmbeddingWorkerFailureCode;
   failureSummary?: EmbeddingFailureSummary;
   loadingStartedAt?: number | null;
   phase:

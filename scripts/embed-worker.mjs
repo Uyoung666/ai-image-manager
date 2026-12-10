@@ -6,6 +6,7 @@
  * constants of its own.
  */
 
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import sharp from "sharp";
@@ -99,19 +100,53 @@ let aborted = false;
 let activeExecutionProvider = "cpu";
 let cacheDir;
 
+class RuntimeLoadError extends Error {}
+
+function resolveOrtEntry() {
+  try {
+    return require.resolve("onnxruntime-node");
+  } catch (error) {
+    if (error.code !== "MODULE_NOT_FOUND") {
+      throw error;
+    }
+    return require.resolve(
+      path.resolve(
+        import.meta.dirname,
+        "..",
+        "node_modules",
+        "onnxruntime-node"
+      )
+    );
+  }
+}
+
 function loadOrt() {
   if (_ort) {
     return _ort;
   }
   try {
-    _ort = require("onnxruntime-node");
+    const entry = resolveOrtEntry();
+    if (process.platform === "win32") {
+      // Loading the binding without its DLL can pick up an incompatible ORT
+      // from the Windows DLL search path and crash before JavaScript can catch it.
+      const runtimeDll = path.resolve(
+        path.dirname(entry),
+        "..",
+        "bin",
+        "napi-v6",
+        process.platform,
+        process.arch,
+        "onnxruntime.dll"
+      );
+      if (!existsSync(runtimeDll)) {
+        throw new Error(
+          "onnxruntime.dll is missing from the ONNX Runtime package"
+        );
+      }
+    }
+    _ort = require(entry);
   } catch (error) {
-    console.error(
-      "[Worker] Primary onnxruntime-node load failed:",
-      error.message
-    );
-    const projectRoot = path.resolve(import.meta.dirname, "..");
-    _ort = require(path.join(projectRoot, "node_modules", "onnxruntime-node"));
+    throw new RuntimeLoadError(error.message, { cause: error });
   }
   return _ort;
 }
@@ -381,7 +416,14 @@ process.on("message", async (message) => {
         })),
       });
     } else if (message?.type === "init") {
-      process.send?.({ type: "init-error", error: messageText });
+      process.send?.({
+        type: "init-error",
+        error: messageText,
+        stage:
+          error instanceof RuntimeLoadError
+            ? "loading-runtime"
+            : "initializing",
+      });
     }
   }
 });

@@ -5,19 +5,20 @@ import path from "node:path";
 import { app } from "electron";
 import type { SerializedWorkerAdapter } from "@/services/ai/model-adapter";
 import { getActiveEmbeddingWorkerAdapter } from "@/services/ai/model-config";
+import {
+  checkEmbeddingResultFailures,
+  createEmbeddingBatchRecovery,
+  EmbeddingDecoderCrash,
+  EmbeddingWorkerError,
+  type EmbedWorkerResult as EmbedResult,
+  embeddingWorkerError,
+  isEmbeddingMemoryError,
+} from "@/services/ai/worker-failure";
 import { captureWorkerOutput } from "@/services/diagnostics/worker-output";
 import { probeEmbeddingGpuCapability } from "@/services/gpu-detector";
 import { trackChildProcess } from "@/services/tracked-child-processes";
 import { getDataPath } from "@/utils/data-path";
 import { isHeifInput } from "../../scripts/heif-decoder.mjs";
-
-interface EmbedResult {
-  error?: string;
-  errorCode?: string;
-  id: number;
-  stage?: string;
-  vector?: number[];
-}
 
 export type EmbeddingExecutionProvider = "cpu" | "directml";
 
@@ -46,6 +47,7 @@ interface WorkerSlot {
   consecutiveFailures: number;
   generation: number;
   index: number;
+  initError?: Error;
   onPhotoProgress?: (id: number) => void;
   pendingReject: ((err: Error) => void) | null;
   pendingResolve: ((results: EmbedResult[]) => void) | null;
@@ -242,11 +244,16 @@ function isCurrentSlot(slot: WorkerSlot): boolean {
 
 function spawnWorker(index: number, generation: number): WorkerSlot {
   const workerScript = findWorkerScript();
-  const child = trackChildProcess(
-    fork(workerScript, [], {
-      stdio: ["ignore", "pipe", "pipe", "ipc"],
-    })
-  );
+  let child: ChildProcess;
+  try {
+    child = trackChildProcess(
+      fork(workerScript, [], {
+        stdio: ["ignore", "pipe", "pipe", "ipc"],
+      })
+    );
+  } catch (error) {
+    throw embeddingWorkerError(getErrorMessage(error));
+  }
   captureWorkerOutput(child, `embed-worker-${index}`);
 
   const slot: WorkerSlot = {
@@ -259,8 +266,10 @@ function spawnWorker(index: number, generation: number): WorkerSlot {
     consecutiveFailures: 0,
   };
 
+  let stderr = "";
   child.stderr?.on("data", (data: Buffer) => {
     const lines = data.toString().trim();
+    stderr = (stderr + lines).slice(-4096);
     if (lines) {
       console.error(`[Pool Worker ${index}] ${lines}`);
       try {
@@ -319,6 +328,7 @@ function spawnWorker(index: number, generation: number): WorkerSlot {
         slot.photoIds?.has(message.id) &&
         !slot.completedIds?.has(message.id)
       ) {
+        slot.stage = undefined;
         slot.completedIds?.add(message.id);
         if (typeof message.completedAt === "number") {
           slot.progressLatencyMaxMs = Math.max(
@@ -351,15 +361,22 @@ function spawnWorker(index: number, generation: number): WorkerSlot {
       console.error(
         `[Pool] Worker ${index} init failed: ${message.error || "unknown error"}`
       );
-      handleWorkerDeath(slot);
+      const error = embeddingWorkerError(
+        message.error || "Embedding worker initialization failed",
+        message.stage === "loading-runtime" ? "runtime" : "worker"
+      );
+      handleWorkerDeath(slot, error);
+      slot.process.kill();
       return;
     }
     if (message.type === "provider-error") {
-      failGpuPool(
-        new EmbeddingProviderError(
-          message.error || "DirectML image embedding failed"
-        )
-      );
+      const detail = message.error || "DirectML image embedding failed";
+      if (isEmbeddingMemoryError(detail)) {
+        handleWorkerDeath(slot, embeddingWorkerError(detail));
+        slot.process.kill();
+      } else {
+        failGpuPool(new EmbeddingProviderError(detail));
+      }
       return;
     }
     if (message.type === "ready") {
@@ -416,6 +433,7 @@ function spawnWorker(index: number, generation: number): WorkerSlot {
       } else {
         try {
           const results = validateEmbedResults(message.results);
+          checkEmbeddingResultFailures(results);
           if (
             results.some((result) => !slot.photoIds?.has(result.id)) ||
             new Set(results.map((result) => result.id)).size !== results.length
@@ -427,6 +445,11 @@ function spawnWorker(index: number, generation: number): WorkerSlot {
           resolve?.(results);
         } catch (error) {
           reject?.(error instanceof Error ? error : new Error(String(error)));
+          if (error instanceof EmbeddingWorkerError) {
+            handleWorkerDeath(slot, error);
+            slot.process.kill();
+            return;
+          }
         }
       }
       drainQueue();
@@ -437,12 +460,19 @@ function spawnWorker(index: number, generation: number): WorkerSlot {
     console.warn(
       `[Pool] Worker ${index} exited (code=${code}, signal=${signal})`
     );
-    handleWorkerDeath(slot);
+    const detail = `Worker ${index} exited (code=${code}, signal=${signal}): ${stderr}`;
+    let failure: Error | undefined;
+    if (isEmbeddingMemoryError(detail)) {
+      failure = embeddingWorkerError(detail);
+    } else if (slot.stage === "decode") {
+      failure = new EmbeddingDecoderCrash(detail);
+    }
+    handleWorkerDeath(slot, failure);
   });
 
   child.on("error", (err) => {
     console.error(`[Pool] Worker ${index} error:`, err.message);
-    handleWorkerDeath(slot);
+    handleWorkerDeath(slot, embeddingWorkerError(err.message));
   });
 
   return slot;
@@ -484,16 +514,24 @@ function failGpuPool(error: EmbeddingProviderError): void {
   console.error(`[Pool] DirectML embedding pool failed: ${error.message}`);
 }
 
-function handleWorkerDeath(slot: WorkerSlot): void {
+function handleWorkerDeath(slot: WorkerSlot, failure?: Error): void {
   if (slot.status === "dead") {
     return;
   }
 
   // Only initialization/inference crashes implicate the GPU provider.
   // Decoder crashes remain per-batch failures and retain the selected provider.
+  if (slot.status === "initializing") {
+    slot.initError =
+      failure ?? embeddingWorkerError(`Worker ${slot.index} died during init`);
+  }
   if (
     isCurrentSlot(slot) &&
     poolExecutionProvider === "directml" &&
+    !(
+      failure instanceof EmbeddingWorkerError &&
+      (failure.code === "memory" || failure.code === "runtime")
+    ) &&
     (slot.status === "initializing" ||
       (slot.status === "busy" && slot.stage === "inference"))
   ) {
@@ -505,16 +543,13 @@ function handleWorkerDeath(slot: WorkerSlot): void {
     return;
   }
 
-  const hadPending = slot.pendingReject !== null;
   const reject = slot.pendingReject;
   slot.status = "dead";
   slot.pendingResolve = null;
   slot.pendingReject = null;
   slot.consecutiveFailures++;
 
-  if (hadPending && reject) {
-    reject(new Error(`Worker ${slot.index} died during processing`));
-  }
+  reject?.(failure ?? new Error(`Worker ${slot.index} died during processing`));
 
   // A previous pool generation may exit after shutdown or replacement. It must
   // never mutate or respawn into the current pool.
@@ -523,11 +558,17 @@ function handleWorkerDeath(slot: WorkerSlot): void {
   }
 
   const aliveCount = slots.filter((s) => s.status !== "dead").length;
+  if (failure instanceof EmbeddingWorkerError) {
+    for (const req of requestQueue.splice(0)) {
+      req.reject(failure);
+    }
+    return;
+  }
   if (aliveCount === 0) {
     initialized = false;
     // Reject all queued requests
     for (const req of requestQueue) {
-      req.reject(new Error("All workers died, pool reset"));
+      req.reject(failure ?? new Error("All workers died, pool reset"));
     }
     requestQueue = [];
     return;
@@ -538,43 +579,68 @@ function handleWorkerDeath(slot: WorkerSlot): void {
   if (!initialized) {
     return;
   }
+  scheduleWorkerReplacement(slot);
+}
 
+function scheduleWorkerReplacement(slot: WorkerSlot): void {
   if (
     slot.consecutiveFailures < MAX_CONSECUTIVE_FAILURES &&
     modelPath &&
     workerAdapter
   ) {
     const generation = slot.generation;
-    setTimeout(() => {
-      if (
-        slot.status !== "dead" ||
-        generation !== poolGeneration ||
-        slots[slot.index] !== slot ||
-        !initialized
-      ) {
-        return;
-      }
-      console.log(
-        `[Pool] Respawning worker ${slot.index} (attempt ${slot.consecutiveFailures})`
-      );
-      const newSlot = spawnWorker(slot.index, generation);
-      newSlot.consecutiveFailures = slot.consecutiveFailures;
-      slots[slot.index] = newSlot;
-      newSlot.process.send({
-        type: "init",
-        cacheDir: path.join(getDataPath(), "thumbnails"),
-        adapter: workerAdapter,
-        execution: {
-          provider: poolExecutionProvider,
-          intraOpNumThreads: poolIntraOpNumThreads,
-        },
-      });
-    }, RESPAWN_DELAY_MS);
+    setTimeout(() => respawnWorker(slot, generation), RESPAWN_DELAY_MS);
   } else if (slot.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
     console.warn(
       `[Pool] Worker ${slot.index} exceeded max failures (${MAX_CONSECUTIVE_FAILURES}), not respawning`
     );
   }
+}
+
+function respawnWorker(slot: WorkerSlot, generation: number): void {
+  if (
+    slot.status !== "dead" ||
+    generation !== poolGeneration ||
+    slots[slot.index] !== slot ||
+    !initialized
+  ) {
+    return;
+  }
+  console.log(
+    `[Pool] Respawning worker ${slot.index} (attempt ${slot.consecutiveFailures})`
+  );
+  let replacement: WorkerSlot;
+  try {
+    replacement = spawnWorker(slot.index, generation);
+  } catch (error) {
+    for (const request of requestQueue.splice(0)) {
+      request.reject(embeddingWorkerError(getErrorMessage(error)));
+    }
+    return;
+  }
+  replacement.consecutiveFailures = slot.consecutiveFailures;
+  slots[slot.index] = replacement;
+  sendWorkerInit(replacement);
+}
+
+function sendWorkerInit(slot: WorkerSlot): void {
+  slot.process.send(
+    {
+      type: "init",
+      cacheDir: path.join(getDataPath(), "thumbnails"),
+      adapter: workerAdapter,
+      execution: {
+        provider: poolExecutionProvider,
+        intraOpNumThreads: poolIntraOpNumThreads,
+      },
+    },
+    (error) => {
+      if (error) {
+        handleWorkerDeath(slot, embeddingWorkerError(error.message));
+        slot.process.kill();
+      }
+    }
+  );
 }
 
 function drainQueue(): void {
@@ -610,7 +676,7 @@ function dispatchToSlot(
   slot.photoIds = new Set(photos.map((photo) => photo.id));
   slot.completedIds = new Set();
   slot.onPhotoProgress = onPhotoProgress;
-  slot.stage = "decode";
+  slot.stage = undefined;
   slot.status = "busy";
   slot.pendingResolve = resolve;
   slot.pendingReject = reject;
@@ -633,7 +699,7 @@ function dispatchToSlot(
       slot.pendingResolve = null;
       slot.pendingReject = null;
       slot.process.kill();
-      rej(new Error(`Worker ${slot.index} timed out`));
+      rej(embeddingWorkerError(`Worker ${slot.index} timed out`));
       handleWorkerDeath(slot);
     }
   }, WORKER_TIMEOUT);
@@ -712,48 +778,38 @@ async function startWorkerPool(
     `[Pool] Starting ${poolSize} persistent workers (provider=${poolExecutionProvider}, ${poolIntraOpNumThreads} ORT threads each, batch=${poolBatchSize}): ${workerScript}`
   );
 
-  const readyPromises: Promise<void>[] = [];
-
-  for (let i = 0; i < poolSize; i++) {
-    const slot = spawnWorker(i, generation);
-    slots.push(slot);
-
-    readyPromises.push(
-      new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          reject(new Error(`Worker ${i} init timed out`));
-        }, 60_000);
-
-        const check = setInterval(() => {
-          if (slot.status === "idle") {
-            clearInterval(check);
-            clearTimeout(timer);
-            resolve();
-          } else if (slot.status === "dead") {
-            clearInterval(check);
-            clearTimeout(timer);
-            reject(new Error(`Worker ${i} died during init`));
-          }
-        }, 50);
-      })
-    );
-  }
-
-  // Send init to all workers
-  for (const slot of slots) {
-    slot.process.send({
-      type: "init",
-      cacheDir: path.join(getDataPath(), "thumbnails"),
-      adapter: workerAdapter,
-      execution: {
-        provider: poolExecutionProvider,
-        intraOpNumThreads: poolIntraOpNumThreads,
-      },
-    });
-  }
-
   try {
-    await Promise.all(readyPromises);
+    for (let i = 0; i < poolSize; i++) {
+      slots.push(spawnWorker(i, generation));
+    }
+    const initializingSlots = [...slots];
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        clearInterval(check);
+        reject(embeddingWorkerError("Worker pool init timed out"));
+      }, 60_000);
+      const check = setInterval(() => {
+        const failed = initializingSlots.find((slot) => slot.status === "dead");
+        if (
+          failed ||
+          initializingSlots.every((slot) => slot.status === "idle")
+        ) {
+          clearTimeout(timer);
+          clearInterval(check);
+          if (failed) {
+            reject(
+              failed.initError ??
+                embeddingWorkerError(`Worker ${failed.index} died during init`)
+            );
+          } else {
+            resolve();
+          }
+        }
+      }, 50);
+      for (const slot of initializingSlots) {
+        sendWorkerInit(slot);
+      }
+    });
     if (generation !== poolGeneration) {
       throw new Error("Worker pool initialization superseded");
     }
@@ -780,7 +836,14 @@ async function startWorkerPool(
 }
 
 /** Start the persistent worker pool exactly once for a given configuration. */
-export function initWorkerPool(mp: string, useGPU = false): Promise<void> {
+export function initWorkerPool(
+  mp: string,
+  useGPU = false,
+  shouldStop?: () => boolean
+): Promise<void> {
+  if (shouldStop?.()) {
+    return Promise.reject(new Error("Worker pool initialization stopped"));
+  }
   const adapter = getActiveEmbeddingWorkerAdapter(mp);
   const requestedProvider: EmbeddingExecutionProvider = useGPU
     ? "directml"
@@ -801,7 +864,7 @@ export function initWorkerPool(mp: string, useGPU = false): Promise<void> {
     }
     return initializationPromise
       .catch(() => undefined)
-      .then(() => initWorkerPool(mp, useGPU));
+      .then(() => initWorkerPool(mp, useGPU, shouldStop));
   }
 
   if (initialized || slots.length > 0) {
@@ -829,6 +892,9 @@ export function initWorkerPool(mp: string, useGPU = false): Promise<void> {
       mp,
       useGPU
     );
+    if (shouldStop?.()) {
+      throw new Error("Worker pool initialization stopped");
+    }
     const key = createPoolKey(adapter, executionProvider);
 
     if (
@@ -846,7 +912,11 @@ export function initWorkerPool(mp: string, useGPU = false): Promise<void> {
     try {
       await startWorkerPool(mp, executionProvider, key);
     } catch (error) {
-      if (executionProvider !== "directml") {
+      if (
+        shouldStop?.() ||
+        executionProvider !== "directml" ||
+        (error instanceof EmbeddingWorkerError && error.code !== "worker")
+      ) {
         throw error;
       }
 
@@ -869,7 +939,8 @@ export function initWorkerPool(mp: string, useGPU = false): Promise<void> {
 /** Send a batch of photos to an available worker for embedding. */
 function dispatchBatch(
   photos: Array<{ id: number; path: string }>,
-  onPhotoProgress?: (id: number) => void
+  onPhotoProgress?: (id: number) => void,
+  shouldStop?: () => boolean
 ): Promise<EmbedResult[]> {
   return new Promise((resolve, reject) => {
     // Auto-reinitialize if pool is dead
@@ -878,8 +949,12 @@ function dispatchBatch(
         reject(new Error("Worker pool not initialized and no model path"));
         return;
       }
-      initWorkerPool(modelPath, poolUseGPU)
+      initWorkerPool(modelPath, poolUseGPU, shouldStop)
         .then(() => {
+          if (shouldStop?.()) {
+            resolve([]);
+            return;
+          }
           const idleSlot = slots.find((s) => s.status === "idle");
           if (idleSlot) {
             dispatchToSlot(idleSlot, photos, resolve, reject, onPhotoProgress);
@@ -1088,54 +1163,39 @@ export async function embedWithPool(
     await next;
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scheduling loop keeps cancellation, retry, progress, and callback ordering together.
+  let failed = false;
+  const isStopped = () => failed || Boolean(shouldCancel?.());
+  const recoverBatch = createEmbeddingBatchRecovery(
+    isStopped,
+    isEmbeddingProviderError,
+    (attempt, error) =>
+      console.warn(
+        `[Pool] Batch retry attempt=${attempt}: ${getErrorMessage(error)}`
+      )
+  );
+
   async function worker(): Promise<void> {
-    while (cursor < batchList.length) {
-      if (shouldCancel?.()) {
-        break;
-      }
-      const idx = cursor++;
-      if (idx >= batchList.length) {
-        break;
-      }
-      if (shouldCancel?.()) {
-        break;
-      }
-      const batch = batchList[idx];
-      try {
-        const results = await dispatchBatch(batch, reportPhoto);
+    try {
+      while (cursor < batchList.length && !isStopped()) {
+        const batch = batchList[cursor++];
+        const results = await recoverBatch(batch, (part) =>
+          dispatchBatch(part, reportPhoto, isStopped)
+        );
+        if (isStopped()) {
+          return;
+        }
         allResults.push(...results);
         await publishBatchResults(results, batch);
-      } catch (err: unknown) {
-        if (isEmbeddingProviderError(err)) {
-          throw err;
+        for (const photo of batch) {
+          reportPhoto(photo.id);
         }
-        const message = getErrorMessage(err);
-        console.warn(`[Pool] Batch failed: ${message}`);
-        // If cancelled, don't retry — just mark failed and move on
-        let fallbackResults: EmbedResult[];
-        if (shouldCancel?.()) {
-          fallbackResults = batch.map((p) => ({
-            id: p.id,
-            error: "cancelled",
-          }));
-        } else if (batch.length > 1) {
-          const left = await processResultsFallback(
-            batch.slice(0, Math.floor(batch.length / 2))
-          );
-          const right = await processResultsFallback(
-            batch.slice(Math.floor(batch.length / 2))
-          );
-          fallbackResults = [...left, ...right];
-        } else {
-          fallbackResults = [{ id: batch[0].id, error: message }];
-        }
-        allResults.push(...fallbackResults);
-        await publishBatchResults(fallbackResults, batch);
       }
-      for (const photo of batch) {
-        reportPhoto(photo.id);
+    } catch (error) {
+      failed = true;
+      if (!isEmbeddingProviderError(error)) {
+        shutdownPool();
       }
+      throw error;
     }
   }
 
@@ -1160,30 +1220,4 @@ export async function embedWithPool(
   await callbackChain;
 
   return allResults;
-}
-
-async function processResultsFallback(
-  batch: Array<{ id: number; path: string }>
-): Promise<EmbedResult[]> {
-  if (batch.length === 0) {
-    return [];
-  }
-  try {
-    return await dispatchBatch(batch);
-  } catch (err: unknown) {
-    if (isEmbeddingProviderError(err)) {
-      throw err;
-    }
-    const message = getErrorMessage(err);
-    if (batch.length === 1) {
-      console.warn(
-        `[Pool] Skipping corrupted photo ${batch[0].id}: ${message}`
-      );
-      return [{ id: batch[0].id, error: message }];
-    }
-    const mid = Math.floor(batch.length / 2);
-    const left = await processResultsFallback(batch.slice(0, mid));
-    const right = await processResultsFallback(batch.slice(mid));
-    return [...left, ...right];
-  }
 }

@@ -152,7 +152,8 @@ describe("production image worker pool recovery and control", () => {
         expect.objectContaining({
           type: "init",
           cacheDir: path.join(process.cwd(), "thumbnails"),
-        })
+        }),
+        expect.any(Function)
       );
     }
 

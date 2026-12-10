@@ -307,7 +307,8 @@ describe("embed worker pool lifecycle", () => {
       expect.objectContaining({
         execution: expect.objectContaining({ provider: "cpu" }),
         type: "init",
-      })
+      }),
+      expect.any(Function)
     );
     emitReady(replacement);
     expect(getPoolHealth()).toMatchObject({ alive: 2, dead: 0, idle: 2 });
@@ -335,7 +336,8 @@ describe("embed worker pool lifecycle", () => {
         expect.objectContaining({
           execution: expect.objectContaining({ provider: "directml" }),
           type: "init",
-        })
+        }),
+        expect.any(Function)
       );
       emitReady(child);
       await vi.advanceTimersByTimeAsync(50);
@@ -375,7 +377,8 @@ describe("embed worker pool lifecycle", () => {
         expect.objectContaining({
           execution: expect.objectContaining({ provider: "cpu" }),
           type: "init",
-        })
+        }),
+        expect.any(Function)
       );
       emitReady(cpuChild);
       await vi.advanceTimersByTimeAsync(50);
@@ -402,6 +405,27 @@ describe("embed worker pool lifecycle", () => {
 
     await rejection;
     expect(child.kill).toHaveBeenCalled();
+  });
+
+  it("returns the runtime load failure and stops the entire initializing pool", async () => {
+    vi.stubEnv("AI_EMBED_WORKERS", "2");
+    const { initWorkerPool } = await import("@/services/embed-worker-pool");
+    const initialization = initWorkerPool("model-path");
+    const rejection = expect(initialization).rejects.toMatchObject({
+      code: "runtime",
+      message: "The specified module could not be found.",
+    });
+    childProcessMock.children[0].emit("message", {
+      type: "init-error",
+      stage: "loading-runtime",
+      error: "The specified module could not be found.",
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    await rejection;
+    expect(childProcessMock.fork).toHaveBeenCalledTimes(2);
+    for (const child of childProcessMock.children) {
+      expect(child.kill).toHaveBeenCalled();
+    }
   });
 
   it("accepts a finite 768-dimensional L2 image vector", async () => {
