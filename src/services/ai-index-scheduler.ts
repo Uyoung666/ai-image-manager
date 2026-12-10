@@ -10,6 +10,7 @@ import {
   isModelLoaded,
   isVectorDBReady,
 } from "./ai/state";
+import { EmbeddingWorkerError } from "./ai/worker-failure";
 import { backfillGifMetadata } from "./gif-metadata";
 import { getSetting, setSetting } from "./settings-manager";
 
@@ -33,8 +34,14 @@ let automaticController: AbortController | undefined;
 let scanBusy: () => boolean = () => false;
 let failedPhotos = 0;
 let fatal = false;
+let workerBlocked = false;
 let manualRetryRequested = false;
 let status: AutoIndexStatus = { state: "idle", failedPhotos: 0 };
+
+function setFailure(error: unknown, block: boolean): void {
+  fatal = block;
+  workerBlocked = block && error instanceof EmbeddingWorkerError;
+}
 
 function publish(
   state: AutoIndexStatus["state"],
@@ -85,6 +92,7 @@ export function requestAutoIndex(source: string): void {
 export function requestAutoIndexPhotoRetry(photoId: number): void {
   ignoreActiveEmbeddingFailure(photoId);
   fatal = false;
+  workerBlocked = false;
   manualRetryRequested = Boolean(active);
   requestAutoIndex("manual-photo-retry");
 }
@@ -219,7 +227,7 @@ async function runAutomatic(
     }
   } catch (error) {
     if (!retired()) {
-      fatal = !manualRetryRequested;
+      setFailure(error, !manualRetryRequested);
       log.error({ error }, "Automatic AI indexing failed");
     }
   } finally {
@@ -248,6 +256,7 @@ export function startAutoIndexScheduler(isScanning: () => boolean): void {
   stopped = false;
   held = getSetting(STOP_KEY) === "true";
   fatal = false;
+  workerBlocked = false;
   manualRetryRequested = false;
   failedPhotos = 0;
   scanBusy = isScanning;
@@ -266,13 +275,25 @@ export function setAutoIndexStopped(value: boolean): void {
     publish("paused");
   } else {
     fatal = false;
+    workerBlocked = false;
     requestAutoIndex("manual-resume");
   }
 }
 
 export function notifyAutoIndexReady(): void {
-  fatal = false;
+  if (!workerBlocked) {
+    fatal = false;
+  }
   requestAutoIndex("dependencies-ready");
+}
+
+/** Manual runs bypass drain(); apply the same protection when they fail. */
+export function blockAutoIndexAfterWorkerFailure(error: unknown): void {
+  if (error instanceof EmbeddingWorkerError) {
+    setFailure(error, true);
+    clearTimeout(timer);
+    settleStatus();
+  }
 }
 
 export async function stopAutoIndexScheduler(): Promise<void> {

@@ -87,6 +87,26 @@ it("recovers pending database rows and coalesces watcher bursts", async () => {
   expect(fixture.embed).toHaveBeenCalledOnce();
   expect(scheduler.getAutoIndexStatus().state).toBe("idle");
 });
+
+it("holds a runtime failure through scan and readiness events until explicit retry", async () => {
+  const { EmbeddingWorkerError } = await import("@/services/ai/worker-failure");
+  fixture.rows = Array.from({ length: 27_751 }, (_, id) => ({ id }));
+  fixture.embed.mockRejectedValueOnce(
+    new EmbeddingWorkerError("runtime", "ONNX Runtime unavailable")
+  );
+  scheduler.startAutoIndexScheduler(() => false);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(scheduler.getAutoIndexStatus().state).toBe("error");
+  scheduler.requestAutoIndex("scan-queue-idle");
+  scheduler.notifyAutoIndexReady();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(fixture.embed).toHaveBeenCalledOnce();
+  expect(refreshChangedPhotoFaces).not.toHaveBeenCalled();
+  scheduler.setAutoIndexStopped(false);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(fixture.embed).toHaveBeenCalledTimes(2);
+  expect(scheduler.getAutoIndexStatus().state).toBe("idle");
+});
 it("resumes durable face work when image embeddings are already complete", async () => {
   fixture.rows = [];
   vi.mocked(refreshChangedPhotoFaces).mockClear();

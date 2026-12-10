@@ -2083,6 +2083,12 @@ i18n.use(initReactI18next).init({
         aiPhotoFailureSummary:
           "{{failed}}/{{total}} 张处理失败：图片解码 {{decodeFailed}} 张，模型初始化 {{modelFailed}} 张，推理或结果处理 {{inferenceFailed}} 张。成功结果已保留，失败照片可重试。",
         aiInitFailed: "AI 初始化失败",
+        aiRuntimeUnavailable:
+          "AI 推理组件未能正常加载，已停止本次分析。你仍可以浏览和管理照片。请检查软件安装是否完整，然后重试。",
+        aiMemoryUnavailable:
+          "系统可用内存不足，已停止本次 AI 分析。请关闭占用内存的应用后重试。",
+        aiWorkerUnavailable:
+          "AI 分析进程运行异常，已停止本次分析。你仍可以浏览和管理照片，也可以稍后重试。",
         aiMirrorHint: "国内用户可设置 HuggingFace 镜像：启动时设置环境变量",
         aiNetworkErrorHint: "网络连接失败，可能是 HuggingFace 访问受限",
         aiMirrorRecommendation: "推荐使用国内镜像：",

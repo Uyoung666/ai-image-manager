@@ -27,6 +27,7 @@ import {
   stopEmbedding,
 } from "@/services/ai-embedder";
 import {
+  blockAutoIndexAfterWorkerFailure,
   getAutoIndexStatus,
   setAutoIndexStopped,
 } from "@/services/ai-index-scheduler";
@@ -45,6 +46,7 @@ export const startAiIndexing = os.handler(() => {
       console.log(`[AI] Embedding complete: ${count} photos processed`);
     })
     .catch((err) => {
+      blockAutoIndexAfterWorkerFailure(err);
       console.error("[AI] Embedding error:", err);
     });
   return { started: true };
@@ -114,6 +116,7 @@ export const resumeAiIndexing = os.handler(() => {
       console.log(`[AI] Resume embedding complete: ${count} photos processed`);
     })
     .catch((err) => {
+      blockAutoIndexAfterWorkerFailure(err);
       console.error("[AI] Resume embedding error:", err);
     });
   return { resumed: true };

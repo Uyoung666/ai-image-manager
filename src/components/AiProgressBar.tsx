@@ -9,6 +9,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { EmbeddingFailureSummary } from "@/services/ai/embedding-failures";
+import type { EmbeddingWorkerFailureCode } from "@/services/ai/worker-failure";
 import type { AiStatus } from "@/types/photo";
 
 interface AiProgress {
@@ -16,6 +17,7 @@ interface AiProgress {
   currentFile: string;
   downloadPercent?: number;
   error?: string;
+  errorCode?: EmbeddingWorkerFailureCode;
   failureSummary?: EmbeddingFailureSummary;
   isActive: boolean;
   isModelLoaded: boolean;
@@ -337,6 +339,13 @@ export function AiProgressBar({
     const errorTitle = failureSummary
       ? "aiPhotoProcessingFailed"
       : "aiInitFailed";
+    const workerErrorHint =
+      progress?.errorCode &&
+      {
+        runtime: "aiRuntimeUnavailable",
+        memory: "aiMemoryUnavailable",
+        worker: "aiWorkerUnavailable",
+      }[progress.errorCode];
     return (
       <div className="min-w-0 rounded-[8px] border border-danger/30 bg-danger/5 p-3 min-[480px]:p-4">
         <p className="break-words font-medium text-[14px] text-danger">
@@ -344,7 +353,12 @@ export function AiProgressBar({
         </p>
         {mutationNotice}
 
-        {failureNotice ??
+        {workerErrorHint ? (
+          <p className="mt-2 break-words text-[12px] text-muted-foreground leading-relaxed">
+            {t(workerErrorHint)}
+          </p>
+        ) : (
+          (failureNotice ??
           (isNetworkError ? (
             <div className="mt-3 space-y-3">
               <p className="text-[12px] text-muted-foreground leading-relaxed">
@@ -378,7 +392,8 @@ export function AiProgressBar({
                 HF_MIRROR=hf-mirror.com
               </code>
             </p>
-          ))}
+          )))
+        )}
 
         <Button
           className="mt-3 h-auto min-h-8 max-w-full whitespace-normal px-3 py-1.5"

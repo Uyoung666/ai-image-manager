@@ -24,6 +24,7 @@ const ROUTES = [
   "/cull",
   "/settings/appearance",
   "/settings/acceleration",
+  "/settings/ai-index",
   "/settings/diagnostics",
   "/settings/plugins",
   "/settings/storage",
