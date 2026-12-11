@@ -2725,6 +2725,8 @@ i18n.use(initReactI18next).init({
         duplicateCleanupRestoreButtonForBatch: "撤销清理批次 {{id}}",
         duplicateCleanupRestoreSuccess: "已恢复本批次 {{count}} 张照片",
         duplicateCleanupRestoreFailed: "批次恢复失败，请从最近删除重试",
+        duplicateExactOnly:
+          "视觉相似性验证暂不可用，仅显示完全相同的文件。可重新扫描以重试。",
         duplicateScanFailed: "重复照片扫描失败",
         duplicateDetailsLoadFailed: "重复照片详情加载失败",
         duplicateDetailsRetry: "重试加载",

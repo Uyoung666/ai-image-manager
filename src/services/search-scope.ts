@@ -5,6 +5,7 @@ import type { getDatabase } from "@/db";
 import { advancedExifData, exifData, photos } from "@/db/schema";
 import type { LibraryStatusFilter } from "@/types/library-reliability";
 import { libraryStatusPredicate } from "./library-status-query";
+import { staticEligible } from "./media-eligibility";
 
 const advancedColumns = {
   vendor: advancedExifData.vendor,
@@ -50,6 +51,23 @@ export function buildPhotoSearchScope(
   const conditions: SQL[] = [isNull(photos.deletedAt)];
   if (filters.libraryStatus) {
     conditions.push(libraryStatusPredicate(filters.libraryStatus));
+  }
+  if (
+    [
+      filters.cameraModel,
+      filters.lensModel,
+      filters.advancedField,
+      filters.isoMin,
+      filters.isoMax,
+      filters.apertureMin,
+      filters.apertureMax,
+      filters.shutterMin,
+      filters.shutterMax,
+      filters.focalMin,
+      filters.focalMax,
+    ].some((value) => value !== undefined && value !== "")
+  ) {
+    conditions.push(staticEligible);
   }
   const basic: SQL[] = [];
   for (const [value, column, minimum] of [

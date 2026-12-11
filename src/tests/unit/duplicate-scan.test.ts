@@ -1,9 +1,11 @@
 /** @vitest-environment node */
 import { call } from "@orpc/server";
+import sharp from "sharp";
 import { dismissDuplicates, findDuplicates } from "@/ipc/photos/handlers/stats";
 import { updateDuplicateReviewState } from "@/services/duplicate-review";
 import { cancelDuplicateScan } from "@/services/duplicate-scan-runtime";
 import { computeFullFileHash } from "@/services/file-hash";
+import { TestRuntime } from "@/tests/helpers/test-runtime";
 
 vi.mock("@/services/file-hash", async (original) => {
   const actual = await original<typeof import("@/services/file-hash")>();
@@ -78,6 +80,7 @@ import { applyDuplicateKeepCount } from "@/services/duplicate-review";
 describe("duplicate cleanup deletion plans", () => {
   let sqlite: Database.Database;
   let fixtureDir: string;
+  let runtime: TestRuntime;
 
   beforeEach(() => {
     vectors.read.mockReset().mockResolvedValue(new Map());
@@ -85,12 +88,8 @@ describe("duplicate cleanup deletion plans", () => {
     sqlite = new Database(":memory:");
     state.db = drizzle(sqlite);
     migrate(state.db, { migrationsFolder: "drizzle" });
-    fixtureDir = path.join(
-      process.cwd(),
-      ".cache",
-      `duplicate-cleanup-plan-${crypto.randomUUID()}`
-    );
-    fs.mkdirSync(fixtureDir, { recursive: true });
+    runtime = new TestRuntime("duplicate-scan");
+    fixtureDir = runtime.root;
 
     state.db
       .insert(folders)
@@ -188,6 +187,7 @@ describe("duplicate cleanup deletion plans", () => {
   afterEach(() => {
     state.db = null;
     sqlite?.close();
+    runtime.cleanup();
   });
 
   function makeSimilar() {
@@ -200,6 +200,115 @@ describe("duplicate cleanup deletion plans", () => {
         .run();
     }
   }
+  it("excludes animated and unknown GIFs even when stale visual hashes match", async () => {
+    makeSimilar();
+    const db = getTestDb();
+    db.update(photos)
+      .set({ format: "GIF", animationFrameCount: 2 })
+      .where(eq(photos.id, 1))
+      .run();
+    db.update(photos)
+      .set({ filename: "unknown.GiF" })
+      .where(eq(photos.id, 2))
+      .run();
+    expect(
+      (await call(findDuplicates, { forceRescan: true })).groups
+    ).toHaveLength(0);
+    expect(vectors.read).not.toHaveBeenCalled();
+    db.update(photos).set({ animationFrameCount: 1 }).run();
+    expect(
+      (await call(findDuplicates, { forceRescan: false })).groups[0]?.photoCount
+    ).toBe(3);
+    db.update(photos).set({ animationFrameCount: 3 }).run();
+    expect(
+      (await call(findDuplicates, { forceRescan: false })).groups
+    ).toHaveLength(0);
+  });
+  it("keeps exact animated copies independent of vector lookup", async () => {
+    getTestDb()
+      .update(photos)
+      .set({ format: "gif", animationFrameCount: 3 })
+      .run();
+    vectors.read.mockRejectedValue(new Error("offline"));
+    expect(
+      (await call(findDuplicates, { forceRescan: true })).groups[0]
+    ).toMatchObject({ matchType: "exact", photoCount: 3 });
+    expect(vectors.read).not.toHaveBeenCalled();
+  });
+  it("rejects an old review after a member becomes animated", async () => {
+    makeSimilar();
+    const db = getTestDb();
+    const {
+      groups: [group],
+    } = await call(findDuplicates, { forceRescan: true });
+    db.update(photos)
+      .set({ format: "gif", animationFrameCount: 2 })
+      .where(eq(photos.id, 3))
+      .run();
+    expect(() =>
+      applyDuplicateKeepCount(db, {
+        count: 1,
+        expectedReviewRevision: group.reviewRevision ?? -1,
+        groupKey: group.groupKey,
+        groupVersion: group.groupVersion ?? "",
+      })
+    ).toThrow();
+    expect(
+      db
+        .select()
+        .from(photos)
+        .all()
+        .every((row) => row.deletedAt === null)
+    ).toBe(true);
+  });
+  it("keeps only the byte-identical pair when three GIFs share the same first frame", async () => {
+    const db = getTestDb();
+    for (const row of db.select().from(photos).all()) {
+      const bytes = await sharp(
+        Buffer.from([150, 50, 25, 0, row.id === 3 ? 10 : 200, 255]),
+        { raw: { width: 1, height: 2, pageHeight: 1, channels: 3 } }
+      )
+        .gif({ delay: [100, 150] })
+        .toBuffer();
+      fs.writeFileSync(row.path, bytes);
+      db.update(photos)
+        .set({
+          fileSize: bytes.length,
+          format: "GIF",
+          animationFrameCount: 2,
+          phash: "0000000000000000",
+        })
+        .where(eq(photos.id, row.id))
+        .run();
+    }
+    const result = await call(findDuplicates, { forceRescan: true });
+    expect(result.groups).toMatchObject([
+      { matchType: "exact", photoCount: 2, groupKey: "exact:1-2" },
+    ]);
+    expect(vectors.read).not.toHaveBeenCalled();
+  });
+  it("returns verified exact GIFs when a separate visual comparison fails and retries the incomplete scan", async () => {
+    const db = getTestDb();
+    db.update(photos).set({ format: "gif", animationFrameCount: 3 }).run();
+    for (const name of ["left", "right"]) {
+      const filename = `${name}.png`;
+      const file = path.join(fixtureDir, filename);
+      fs.writeFileSync(file, name);
+      db.insert(photos)
+        .values({ path: file, filename, phash: "0000000000000000" })
+        .run();
+    }
+    vectors.read.mockRejectedValueOnce(new Error("offline"));
+    const result = await call(findDuplicates, { forceRescan: true });
+    expect(result).toMatchObject({
+      exactOnly: true,
+      groups: [{ matchType: "exact", photoCount: 3 }],
+    });
+    expect(await call(findDuplicates, { forceRescan: false })).toMatchObject({
+      fromCache: false,
+      exactOnly: false,
+    });
+  });
   it("includes reframed candidates only when AI confirms similarity", async () => {
     makeSimilar();
     const hashes = ["5d0dbb65c6836063", "5d0db945e6e36062", "0b2df3648ef36062"];
@@ -289,6 +398,7 @@ describe("duplicate cleanup deletion plans", () => {
     expect(second.groups[0].status).toBe("dismissed");
   });
   it("keeps old results when settings change during verification", async () => {
+    makeSimilar();
     const before = getTestDb().select().from(duplicatePairs).all();
     vectors.read.mockImplementationOnce(() => {
       setSetting("duplicates.settingsRevision", "2");
@@ -300,6 +410,7 @@ describe("duplicate cleanup deletion plans", () => {
     expect(getTestDb().select().from(duplicatePairs).all()).toEqual(before);
   });
   it("coalesces identical requests", async () => {
+    makeSimilar();
     const [a, b] = await Promise.all([
       call(findDuplicates, { forceRescan: true }),
       call(findDuplicates, { forceRescan: true }),
@@ -308,6 +419,7 @@ describe("duplicate cleanup deletion plans", () => {
     expect(vectors.read).toHaveBeenCalledTimes(1);
   });
   it("cancels without publishing partial results", async () => {
+    makeSimilar();
     const before = getTestDb().select().from(duplicatePairs).all();
     vectors.read.mockImplementationOnce(() => {
       cancelDuplicateScan();

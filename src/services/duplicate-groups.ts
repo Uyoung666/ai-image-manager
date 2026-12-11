@@ -1,4 +1,8 @@
-export interface DuplicatePhoto {
+import {
+  type MediaFacts,
+  supportsMediaCapability,
+} from "@/utils/media-capabilities";
+export interface DuplicatePhoto extends MediaFacts {
   createdAt: number;
   fileDate: number | null;
   filename: string;
@@ -197,6 +201,33 @@ export function createExactDuplicatePairs(
   }));
 }
 
+// Never allow an exact edge to bridge an animation into a visual group.
+function protectedExactMembers(pairs: DuplicatePairRecord[]) {
+  const links = new Map<number, number[]>();
+  const excluded = new Set<number>();
+  for (const { photoA, photoB, matchType } of pairs) {
+    for (const [a, b] of [
+      [photoA, photoB],
+      [photoB, photoA],
+    ]) {
+      if (!supportsMediaCapability(a, "similar-detection")) {
+        excluded.add(a.id);
+      }
+      if (matchType === "exact") {
+        const ids = links.get(a.id) ?? [];
+        ids.push(b.id);
+        links.set(a.id, ids);
+      }
+    }
+  }
+  for (const id of excluded) {
+    for (const linked of links.get(id) ?? []) {
+      excluded.add(linked);
+    }
+  }
+  return excluded;
+}
+
 /**
  * Converts the persisted pair graph into disjoint connected components. A photo
  * therefore appears in at most one group, even when several detection methods
@@ -229,9 +260,16 @@ export function groupDuplicatePairs(
     }
   }
 
+  const protectedIds = protectedExactMembers(pairs);
   const uniquePairs = new Map<number, DuplicatePairRecord>();
   for (const pair of pairs) {
-    if (pair.photoA.id === pair.photoB.id) {
+    if (
+      pair.photoA.id === pair.photoB.id ||
+      pair.photoA.mediaType === "video" ||
+      pair.photoB.mediaType === "video" ||
+      (pair.matchType !== "exact" &&
+        (protectedIds.has(pair.photoA.id) || protectedIds.has(pair.photoB.id)))
+    ) {
       continue;
     }
     uniquePairs.set(pair.pairId, pair);

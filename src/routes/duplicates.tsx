@@ -48,6 +48,7 @@ import { toLocalMediaUrl } from "@/utils/local-media-url";
 
 type GroupFilter = "all" | "exact" | "similar" | "dismissed";
 interface DuplicatesResult {
+  exactOnly?: boolean;
   fromCache?: boolean;
   groups: DuplicateGroupSummary[];
 }
@@ -1211,6 +1212,11 @@ export function DuplicatesPage() {
               <h1 className="font-semibold text-[20px] text-foreground tracking-tight">
                 {t("duplicatesTitle")}
               </h1>
+              {data?.exactOnly && (
+                <p className="text-muted-foreground text-xs" role="status">
+                  {t("duplicateExactOnly")}
+                </p>
+              )}
               {queryReady ? (
                 <p className="mt-0.5 text-[12px] text-muted-foreground/70">
                   {t("duplicateSummary", {

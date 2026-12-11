@@ -71,12 +71,22 @@ import {
   filesHaveSameBytes,
 } from "@/services/file-hash";
 import {
+  gifSource,
+  mediaColumns,
+  staticEligible,
+} from "@/services/media-eligibility";
+import {
   cleanupDeletedPhotoSequenceMembers,
   getPhotoSequenceRevision,
   notifySequencesChanged,
 } from "@/services/photo-sequences";
 import { getSetting, setSetting } from "@/services/settings-manager";
 import { getThumbnailDiskUsage } from "@/services/thumbnailer";
+import {
+  classifyMedia,
+  type MediaFacts,
+  supportsMediaCapability,
+} from "@/utils/media-capabilities";
 
 type AdvancedCategoryColumn =
   | typeof advancedExifData.vendor
@@ -154,6 +164,14 @@ export const getExifCandidates = os.handler(() => {
   const cameraModels = db
     .selectDistinct({ val: exifData.cameraModel })
     .from(exifData)
+    .innerJoin(
+      photos,
+      and(
+        eq(photos.id, exifData.photoId),
+        staticEligible,
+        isNull(photos.deletedAt)
+      )
+    )
     .where(
       sql`${exifData.cameraModel} IS NOT NULL AND ${exifData.cameraModel} != ''`
     )
@@ -164,6 +182,14 @@ export const getExifCandidates = os.handler(() => {
   const lensModels = db
     .select({ val: exifData.lensModel })
     .from(exifData)
+    .innerJoin(
+      photos,
+      and(
+        eq(photos.id, exifData.photoId),
+        staticEligible,
+        isNull(photos.deletedAt)
+      )
+    )
     .where(
       sql`${exifData.lensModel} IS NOT NULL AND ${exifData.lensModel} != ''`
     )
@@ -202,6 +228,14 @@ export const getExifCandidates = os.handler(() => {
       val: sql<string>`CAST(ROUND(${exifData.focalLengthNum}, 0) AS TEXT)`,
     })
     .from(exifData)
+    .innerJoin(
+      photos,
+      and(
+        eq(photos.id, exifData.photoId),
+        staticEligible,
+        isNull(photos.deletedAt)
+      )
+    )
     .where(sql`${exifData.focalLengthNum} IS NOT NULL`)
     .orderBy(sql`ROUND(${exifData.focalLengthNum}, 0)`)
     .all()
@@ -212,6 +246,14 @@ export const getExifCandidates = os.handler(() => {
       val: sql<number>`ROUND(${exifData.aperture}, 1)`,
     })
     .from(exifData)
+    .innerJoin(
+      photos,
+      and(
+        eq(photos.id, exifData.photoId),
+        staticEligible,
+        isNull(photos.deletedAt)
+      )
+    )
     .where(sql`${exifData.aperture} IS NOT NULL`)
     .orderBy(sql`ROUND(${exifData.aperture}, 1)`)
     .all()
@@ -220,6 +262,14 @@ export const getExifCandidates = os.handler(() => {
   const isos = db
     .selectDistinct({ val: exifData.iso })
     .from(exifData)
+    .innerJoin(
+      photos,
+      and(
+        eq(photos.id, exifData.photoId),
+        staticEligible,
+        isNull(photos.deletedAt)
+      )
+    )
     .where(sql`${exifData.iso} IS NOT NULL`)
     .orderBy(exifData.iso)
     .all()
@@ -526,8 +576,18 @@ export const getStats = os
     // EXIF completeness: single conditional-aggregation query so every
     // chart can show how many photos are missing each field. This prevents
     // the "silent data loss" where chart totals don't add up to totalPhotos.
+    // A single-frame GIF only contributes to photographic denominators
+    // when it carries actual capture data. Date and location stay general.
+    const captureEligible = sql`(${staticEligible} AND (
+      NOT ${gifSource}
+      OR NULLIF(TRIM(${exifData.cameraModel}), '') IS NOT NULL
+      OR NULLIF(TRIM(${exifData.lensModel}), '') IS NOT NULL
+      OR ${exifData.focalLengthNum} > 0 OR ${exifData.aperture} > 0
+      OR ${exifData.iso} > 0 OR ${exifData.shutterSpeedNum} > 0
+    ))`;
     const completeness = db
       .select({
+        captureRows: sql<number>`sum(case when ${captureEligible} then 1 else 0 end)`,
         exifRows: sql<number>`count(*)`,
         withExif: sql<number>`SUM(CASE WHEN
           (${exifData.cameraModel} IS NOT NULL AND TRIM(${exifData.cameraModel}) != '') OR
@@ -540,12 +600,12 @@ export const getStats = os
           ${exifData.gpsLatitude} IS NOT NULL OR
           ${exifData.gpsLongitude} IS NOT NULL
           THEN 1 ELSE 0 END)`,
-        missingCamera: sql<number>`SUM(CASE WHEN ${exifData.cameraModel} IS NULL OR ${exifData.cameraModel} = '' THEN 1 ELSE 0 END)`,
-        missingLens: sql<number>`SUM(CASE WHEN ${exifData.lensModel} IS NULL OR ${exifData.lensModel} = '' THEN 1 ELSE 0 END)`,
-        missingFocal: sql<number>`SUM(CASE WHEN ${exifData.focalLength} IS NULL THEN 1 ELSE 0 END)`,
-        missingAperture: sql<number>`SUM(CASE WHEN ${exifData.aperture} IS NULL THEN 1 ELSE 0 END)`,
-        missingIso: sql<number>`SUM(CASE WHEN ${exifData.iso} IS NULL THEN 1 ELSE 0 END)`,
-        missingShutter: sql<number>`SUM(CASE WHEN ${exifData.shutterSpeedNum} IS NULL THEN 1 ELSE 0 END)`,
+        missingCamera: sql<number>`SUM(CASE WHEN ${captureEligible} AND (${exifData.cameraModel} IS NULL OR ${exifData.cameraModel} = '') THEN 1 ELSE 0 END)`,
+        missingLens: sql<number>`SUM(CASE WHEN ${captureEligible} AND (${exifData.lensModel} IS NULL OR ${exifData.lensModel} = '') THEN 1 ELSE 0 END)`,
+        missingFocal: sql<number>`SUM(CASE WHEN ${captureEligible} AND (${exifData.focalLength} IS NULL) THEN 1 ELSE 0 END)`,
+        missingAperture: sql<number>`SUM(CASE WHEN ${captureEligible} AND (${exifData.aperture} IS NULL) THEN 1 ELSE 0 END)`,
+        missingIso: sql<number>`SUM(CASE WHEN ${captureEligible} AND (${exifData.iso} IS NULL) THEN 1 ELSE 0 END)`,
+        missingShutter: sql<number>`SUM(CASE WHEN ${captureEligible} AND (${exifData.shutterSpeedNum} IS NULL) THEN 1 ELSE 0 END)`,
         missingDate: sql<number>`SUM(CASE WHEN ${exifData.dateTaken} IS NULL THEN 1 ELSE 0 END)`,
         missingGps: sql<number>`SUM(CASE WHEN ${exifData.gpsLatitude} IS NULL OR ${exifData.gpsLongitude} IS NULL THEN 1 ELSE 0 END)`,
       })
@@ -554,6 +614,14 @@ export const getStats = os
       .where(dashboardPhotoWhere(input))
       .get();
 
+    const photography = and(dashboardPhotoWhere(input), captureEligible);
+    const photographyTotal =
+      db
+        .select({ count: sql<number>`count(*)` })
+        .from(photos)
+        .leftJoin(exifData, eq(exifData.photoId, photos.id))
+        .where(photography)
+        .get()?.count ?? 0;
     const cameraStats = db
       .select({
         model: exifData.cameraModel,
@@ -563,7 +631,7 @@ export const getStats = os
       .innerJoin(photos, eq(exifData.photoId, photos.id))
       .where(
         and(
-          dashboardPhotoWhere(input),
+          photography,
           sql`${exifData.cameraModel} IS NOT NULL AND ${exifData.cameraModel} != ''`
         )
       )
@@ -580,9 +648,7 @@ export const getStats = os
       })
       .from(exifData)
       .innerJoin(photos, eq(exifData.photoId, photos.id))
-      .where(
-        and(dashboardPhotoWhere(input), isNotNull(exifData.focalLengthNum))
-      )
+      .where(and(photography, isNotNull(exifData.focalLengthNum)))
       .groupBy(sql`ROUND(${exifData.focalLengthNum}, 0)`)
       .orderBy(desc(sql`count(*)`))
       .limit(50)
@@ -597,7 +663,7 @@ export const getStats = os
       })
       .from(exifData)
       .innerJoin(photos, eq(exifData.photoId, photos.id))
-      .where(and(dashboardPhotoWhere(input), isNotNull(exifData.aperture)))
+      .where(and(photography, isNotNull(exifData.aperture)))
       .groupBy(sql`ROUND(${exifData.aperture}, 1)`)
       .orderBy(desc(sql`count(*)`))
       .limit(50)
@@ -613,7 +679,7 @@ export const getStats = os
       })
       .from(exifData)
       .innerJoin(photos, eq(exifData.photoId, photos.id))
-      .where(and(dashboardPhotoWhere(input), isNotNull(exifData.iso)))
+      .where(and(photography, isNotNull(exifData.iso)))
       .get();
 
     const isoResult = [
@@ -634,7 +700,7 @@ export const getStats = os
       .innerJoin(photos, eq(exifData.photoId, photos.id))
       .where(
         and(
-          dashboardPhotoWhere(input),
+          photography,
           sql`${exifData.lensModel} IS NOT NULL AND ${exifData.lensModel} != ''`
         )
       )
@@ -655,9 +721,7 @@ export const getStats = os
       })
       .from(exifData)
       .innerJoin(photos, eq(exifData.photoId, photos.id))
-      .where(
-        and(dashboardPhotoWhere(input), isNotNull(exifData.shutterSpeedNum))
-      )
+      .where(and(photography, isNotNull(exifData.shutterSpeedNum)))
       .get();
 
     const shutterResult = [
@@ -792,7 +856,7 @@ export const getStats = os
         .select({ avgIso: sql<number>`avg(${exifData.iso})` })
         .from(exifData)
         .innerJoin(photos, eq(exifData.photoId, photos.id))
-        .where(and(dashboardPhotoWhere(input), isNotNull(exifData.iso)))
+        .where(and(photography, isNotNull(exifData.iso)))
         .get()?.avgIso || 0;
 
     const advancedDistribution = (field: AdvancedCategoryColumn) =>
@@ -801,7 +865,7 @@ export const getStats = os
         .from(advancedExifData)
         .innerJoin(photos, eq(advancedExifData.photoId, photos.id))
         .innerJoin(exifData, eq(exifData.photoId, photos.id))
-        .where(and(dashboardPhotoWhere(input), isNotNull(field)))
+        .where(and(photography, isNotNull(field)))
         .groupBy(field)
         .orderBy(desc(sql`count(*)`))
         .all()
@@ -835,7 +899,7 @@ export const getStats = os
         .innerJoin(exifData, eq(exifData.photoId, photos.id))
         .where(
           and(
-            dashboardPhotoWhere(input),
+            photography,
             inArray(advancedExifData.status, ["complete", "partial"])
           )
         )
@@ -844,7 +908,7 @@ export const getStats = os
       const valid = rows.reduce((sum, row) => sum + row.count, 0);
       return {
         valid,
-        missing: Math.max(0, totalPhotos - valid),
+        missing: Math.max(0, photographyTotal - valid),
         totalCategories: rows.length,
         truncated: false,
       };
@@ -877,6 +941,9 @@ export const getStats = os
       0,
       totalPhotos - (completeness?.exifRows ?? 0)
     );
+    const missingCapture = (missing: number | null | undefined) =>
+      (missing ?? 0) +
+      Math.max(0, photographyTotal - (completeness?.captureRows ?? 0));
     const missingWithNoExif = (missing: number | null | undefined) =>
       (missing ?? 0) + withoutExifRow;
 
@@ -905,12 +972,12 @@ export const getStats = os
       exifCompleteness: completeness
         ? {
             withExif: completeness.withExif,
-            missingCamera: missingWithNoExif(completeness.missingCamera),
-            missingLens: missingWithNoExif(completeness.missingLens),
-            missingFocal: missingWithNoExif(completeness.missingFocal),
-            missingAperture: missingWithNoExif(completeness.missingAperture),
-            missingIso: missingWithNoExif(completeness.missingIso),
-            missingShutter: missingWithNoExif(completeness.missingShutter),
+            missingCamera: missingCapture(completeness.missingCamera),
+            missingLens: missingCapture(completeness.missingLens),
+            missingFocal: missingCapture(completeness.missingFocal),
+            missingAperture: missingCapture(completeness.missingAperture),
+            missingIso: missingCapture(completeness.missingIso),
+            missingShutter: missingCapture(completeness.missingShutter),
             missingDate: missingWithNoExif(completeness.missingDate),
             missingGps: missingWithNoExif(completeness.missingGps),
             // Photos without any meaningful photographic EXIF field.
@@ -950,48 +1017,48 @@ export const getStats = os
         camera: {
           valid: Math.max(
             0,
-            totalPhotos - missingWithNoExif(completeness?.missingCamera)
+            photographyTotal - missingCapture(completeness?.missingCamera)
           ),
-          missing: missingWithNoExif(completeness?.missingCamera),
+          missing: missingCapture(completeness?.missingCamera),
           totalCategories: cameraStats.length,
           truncated: false,
         },
         lens: {
           valid: Math.max(
             0,
-            totalPhotos - missingWithNoExif(completeness?.missingLens)
+            photographyTotal - missingCapture(completeness?.missingLens)
           ),
-          missing: missingWithNoExif(completeness?.missingLens),
+          missing: missingCapture(completeness?.missingLens),
           totalCategories: lensStats.length,
           truncated: false,
         },
         focal: {
           valid: Math.max(
             0,
-            totalPhotos - missingWithNoExif(completeness?.missingFocal)
+            photographyTotal - missingCapture(completeness?.missingFocal)
           ),
-          missing: missingWithNoExif(completeness?.missingFocal),
+          missing: missingCapture(completeness?.missingFocal),
           totalCategories: focalStats.length,
           truncated: focalStats.length >= 50,
         },
         aperture: {
           valid: Math.max(
             0,
-            totalPhotos - missingWithNoExif(completeness?.missingAperture)
+            photographyTotal - missingCapture(completeness?.missingAperture)
           ),
-          missing: missingWithNoExif(completeness?.missingAperture),
+          missing: missingCapture(completeness?.missingAperture),
           totalCategories: apertureStats.length,
           truncated: apertureStats.length >= 50,
         },
         iso: {
           valid: isoResult.reduce((sum, item) => sum + item.count, 0),
-          missing: missingWithNoExif(completeness?.missingIso),
+          missing: missingCapture(completeness?.missingIso),
           totalCategories: isoResult.length,
           truncated: false,
         },
         shutter: {
           valid: shutterResult.reduce((sum, item) => sum + item.count, 0),
-          missing: missingWithNoExif(completeness?.missingShutter),
+          missing: missingCapture(completeness?.missingShutter),
           totalCategories: shutterResult.length,
           truncated: false,
         },
@@ -1080,6 +1147,7 @@ function createDuplicateScanSignature(
   embeddingModelVersion: string
 ): string {
   return JSON.stringify({
+    mediaPolicy: 1,
     algorithmVersion: DUPLICATE_DETECTION_ALGORITHM_VERSION,
     embeddingThreshold,
     embeddingModelVersion,
@@ -1095,13 +1163,15 @@ function createDuplicateScanSignature(
 }
 
 function createDuplicatePhotoRevision(
-  rows: ReadonlyArray<{
-    id: number;
-    path: string;
-    fileSize: number | null;
-    phash?: string | null;
-    vectorId?: string | null;
-  }>
+  rows: ReadonlyArray<
+    MediaFacts & {
+      id: number;
+      path: string;
+      fileSize: number | null;
+      phash?: string | null;
+      vectorId?: string | null;
+    }
+  >
 ): string {
   return createHash("sha256")
     .update(
@@ -1114,7 +1184,14 @@ function createDuplicatePhotoRevision(
             } catch {
               /* missing input invalidates the run */
             }
-            return [row.id, metadata, row.phash, row.vectorId];
+            return [
+              row.id,
+              metadata,
+              row.phash,
+              row.vectorId,
+              classifyMedia(row),
+              supportsMediaCapability(row, "similar-detection"),
+            ];
           })
           .sort((a, b) => Number(a[0]) - Number(b[0]))
       )
@@ -1583,6 +1660,7 @@ function hydrateDuplicateGroups(
   }
   const photoRows = db
     .select({
+      ...mediaColumns,
       id: photos.id,
       path: photos.path,
       filename: photos.filename,
@@ -1637,6 +1715,7 @@ async function scanDuplicates(
   const scanSequenceRevision = getPhotoSequenceRevision();
   const allPhotos = db
     .select({
+      ...mediaColumns,
       id: photos.id,
       path: photos.path,
       filename: photos.filename,
@@ -1668,7 +1747,9 @@ async function scanDuplicates(
     }
   }
   const photoRevision = createDuplicatePhotoRevision(allPhotos);
-  const vectorRevision = await getDuplicateVectorRevision();
+  const vectorRevision = await getDuplicateVectorRevision().catch(
+    () => "read-error"
+  );
   const settingsRevision = getSetting("duplicates.settingsRevision") ?? "0";
   let embeddingModelVersion = "unavailable";
   try {
@@ -1697,7 +1778,9 @@ async function scanDuplicates(
     vectorRevision,
   });
   const assertInputsCurrent = async () => {
-    const currentVectorRevision = await getDuplicateVectorRevision();
+    const currentVectorRevision = await getDuplicateVectorRevision().catch(
+      () => "read-error"
+    );
     context.assertCurrent();
     let currentModel = "unavailable";
     try {
@@ -1748,7 +1831,7 @@ async function scanDuplicates(
         completeDuplicateDetectionRun(db, runId);
         return summaries;
       });
-      return { fromCache: true, groups, runId };
+      return { fromCache: true, groups, runId, exactOnly: false };
     }
 
     // --- Phase 0: Exact duplicate detection via content hash ---
@@ -1902,7 +1985,7 @@ async function scanDuplicates(
     // --- Phase 1: BK-Tree pHash near-neighbor search ---
     const photosWithHash = allPhotos.filter(
       (p): p is (typeof allPhotos)[number] & { phash: string } =>
-        p.phash != null
+        p.phash != null && supportsMediaCapability(p, "similar-detection")
     );
     const bkTree = new BKTree();
     for (const p of photosWithHash) {
@@ -1951,17 +2034,28 @@ async function scanDuplicates(
 
     const uniqueIds = new Set<number>();
     for (const c of candidates) {
+      if (c.matchType === "exact") {
+        continue;
+      }
       uniqueIds.add(c.photoAId);
       uniqueIds.add(c.photoBId);
     }
 
+    let exactOnly = false;
     let vectors: Map<number, number[]> = new Map();
     try {
-      vectors = await getPhotoVectors(Array.from(uniqueIds), true);
+      if (uniqueIds.size) {
+        vectors = await getPhotoVectors(Array.from(uniqueIds), true);
+      }
     } catch {
-      throw new Error(
-        "VECTOR_UNAVAILABLE: Could not verify duplicate candidates"
-      );
+      context.assertCurrent();
+      if (!candidates.some((pair) => pair.matchType === "exact")) {
+        throw new Error(
+          "VECTOR_UNAVAILABLE: Could not verify duplicate candidates"
+        );
+      }
+      // Never downgrade a failed verification to a pHash-only deletion suggestion.
+      exactOnly = true;
     }
 
     const confirmedPairs: CandidatePair[] = [];
@@ -1974,6 +2068,9 @@ async function scanDuplicates(
         continue;
       }
 
+      if (exactOnly) {
+        continue;
+      }
       const vecA = vectors.get(c.photoAId);
       const vecB = vectors.get(c.photoBId);
 
@@ -2047,13 +2144,14 @@ async function scanDuplicates(
           pairsFound: persisted.length,
         })
         .run();
-      setScannedSequenceRevision(scanSequenceRevision);
+      // Partial scans may be reviewed, but must retry visual verification on next open.
+      setScannedSequenceRevision(exactOnly ? -1 : scanSequenceRevision);
       setScannedDuplicateSignature(scanSignature);
       publishDuplicateRunSnapshot(db, runId, summaries, persisted, tx);
       completeDuplicateDetectionRun(db, runId);
       return summaries;
     });
-    return { groups, fromCache: false, runId };
+    return { groups, fromCache: false, runId, exactOnly };
   } catch (error) {
     failDuplicateDetectionRun(db, runId, error);
     throw error;
@@ -2193,16 +2291,23 @@ export const dismissDuplicates = os
 
 export const getDuplicateStats = os.handler(() => {
   const db = getDatabase();
-  // Single conditional-aggregation query instead of 4 separate COUNTs
-  const stats = db
-    .select({
-      total: sql<number>`count(*)`,
-      pending: sql<number>`sum(case when ${duplicatePairs.status} = 'pending' then 1 else 0 end)`,
-      confirmed: sql<number>`sum(case when ${duplicatePairs.status} = 'confirmed' then 1 else 0 end)`,
-      dismissed: sql<number>`sum(case when ${duplicatePairs.status} = 'dismissed' then 1 else 0 end)`,
-    })
-    .from(duplicatePairs)
-    .get();
+  const pairs = loadNonSequenceDuplicatePairs(db);
+  const valid = new Set(
+    hydrateDuplicateGroups(db, pairs).flatMap((group) => group.pairIds)
+  );
+  const stats = { total: valid.size, pending: 0, confirmed: 0, dismissed: 0 };
+  for (const pair of pairs) {
+    if (!valid.has(pair.id)) {
+      continue;
+    }
+    if (
+      pair.status === "pending" ||
+      pair.status === "confirmed" ||
+      pair.status === "dismissed"
+    ) {
+      stats[pair.status]++;
+    }
+  }
   const lastRun = db
     .select()
     .from(detectionRuns)

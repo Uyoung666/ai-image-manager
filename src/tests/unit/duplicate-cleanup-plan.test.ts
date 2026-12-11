@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -230,7 +230,50 @@ describe("duplicate cleanup deletion plans", () => {
     }
   });
 
+  it("rejects a pre-existing similar plan if a member is reclassified as animated", async () => {
+    const db = getTestDb();
+    const groupKey = "similar:1-2-3";
+    db.update(duplicatePairs).set({ matchType: "phash" }).run();
+    db.transaction((tx) => {
+      tx.run(sql`PRAGMA defer_foreign_keys = ON`);
+      tx.update(duplicateReviewGroups).set({ groupKey }).run();
+      tx.update(duplicateReviewMembers).set({ groupKey }).run();
+    });
+    const plan = await createDuplicateCleanupPlan(
+      {
+        groups: [
+          {
+            deletePhotoIds: [3],
+            groupKey,
+            groupVersion: "review-version-1",
+            keepPhotoIds: [1, 2],
+            matchType: "similar",
+            reviewRevision: 4,
+          },
+        ],
+      },
+      db
+    );
+    db.update(photos)
+      .set({ format: "gif", animationFrameCount: 2 })
+      .where(eq(photos.id, 3))
+      .run();
+    await expect(
+      executeDuplicateCleanupPlan({ planId: plan.planId }, db)
+    ).rejects.toThrow("STALE_GROUP");
+    expect(
+      db
+        .select()
+        .from(photos)
+        .all()
+        .every((row) => row.deletedAt === null)
+    ).toBe(true);
+  });
   it("creates, executes, and restores a plan with multiple keepers", async () => {
+    getTestDb()
+      .update(photos)
+      .set({ format: "gif", animationFrameCount: 3 })
+      .run();
     const plan = await createDuplicateCleanupPlan(
       {
         groups: [

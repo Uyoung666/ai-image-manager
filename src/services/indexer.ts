@@ -1,3 +1,5 @@
+import { supportsMediaCapability } from "@/utils/media-capabilities";
+
 const HEIF_EXTENSION_RE = /\.hei[cf]$/i;
 
 import fs from "node:fs";
@@ -811,7 +813,14 @@ export async function preparePhotoRecord(
   let phash: string | null = null;
   const phashInput = thumb.buffer ?? thumb.thumbnailPath ?? filePath;
   try {
-    phash = await computePHash(phashInput);
+    if (
+      supportsMediaCapability(
+        { path: filePath, format: meta.format, ...meta.animation },
+        "similar-detection"
+      )
+    ) {
+      phash = await computePHash(phashInput);
+    }
   } catch (err) {
     // pHash computation failed — photo can still be indexed and browsed;
     // it simply won't participate in pHash-based dedup.

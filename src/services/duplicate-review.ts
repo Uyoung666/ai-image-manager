@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray, notInArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, notInArray } from "drizzle-orm";
 import type { getDatabase } from "@/db";
 import {
   duplicatePhotoFingerprints,
@@ -12,6 +12,7 @@ import {
   type DuplicateGroup,
   rankDuplicatePhotos,
 } from "@/services/duplicate-groups";
+import { staticEligible } from "@/services/media-eligibility";
 
 export const DUPLICATE_REVIEW_DECISIONS = [
   "KEEP",
@@ -436,6 +437,32 @@ function sqlNotInPhotoIds(photoIds: number[]) {
   return notInArray(duplicateReviewMembers.photoId, photoIds);
 }
 
+function assertReviewMedia(
+  tx: DuplicateReviewTransaction,
+  group: { groupKey: string },
+  currentMembers: { photoId: number }[]
+) {
+  if (
+    tx
+      .select({ id: photos.id })
+      .from(photos)
+      .where(
+        and(
+          isNull(photos.deletedAt),
+          inArray(
+            photos.id,
+            currentMembers.map((m) => m.photoId)
+          ),
+          group.groupKey.startsWith("exact:")
+            ? eq(photos.mediaType, "image")
+            : staticEligible
+        )
+      )
+      .all().length !== currentMembers.length
+  ) {
+    throw new Error("Duplicate group is stale; rescan before reviewing");
+  }
+}
 export function updateDuplicateReviewState(
   db: ReturnType<typeof getDatabase>,
   input: {
@@ -472,6 +499,7 @@ export function updateDuplicateReviewState(
       .from(duplicateReviewMembers)
       .where(eq(duplicateReviewMembers.groupKey, input.groupKey))
       .all();
+    assertReviewMedia(tx, group, currentMembers);
     const byPhoto = new Map(
       currentMembers.map((member) => [member.photoId, member])
     );
@@ -595,7 +623,14 @@ export function applyDuplicateKeepCount(
     const memberPhotos = tx
       .select()
       .from(photos)
-      .where(inArray(photos.id, memberIds))
+      .where(
+        and(
+          inArray(photos.id, memberIds),
+          group.groupKey.startsWith("exact:")
+            ? eq(photos.mediaType, "image")
+            : staticEligible
+        )
+      )
       .all();
     if (
       memberPhotos.length !== memberIds.length ||

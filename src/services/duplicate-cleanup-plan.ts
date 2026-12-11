@@ -25,6 +25,7 @@ import {
 } from "@/services/duplicate-groups";
 import { hasActiveDuplicateScan } from "@/services/duplicate-scan-runtime";
 import { computeFullFileHash, filesHaveSameBytes } from "@/services/file-hash";
+import { mediaColumns, staticEligible } from "@/services/media-eligibility";
 import {
   cleanupDeletedPhotoSequenceMembers,
   notifySequencesChanged,
@@ -331,6 +332,7 @@ function assertCurrentDuplicateGroup(
   );
   const photoRows = db
     .select({
+      ...mediaColumns,
       createdAt: photos.createdAt,
       fileDate: photos.fileDate,
       fileSize: photos.fileSize,
@@ -362,7 +364,7 @@ function assertCurrentDuplicateGroup(
         status: pair.status as DuplicatePairRecord["status"],
       } satisfies DuplicatePairRecord;
     })
-    .filter((pair): pair is DuplicatePairRecord => pair !== null);
+    .filter((pair) => pair !== null);
   const currentGroup = groupDuplicatePairs(pairs).find(
     (group) => group.groupKey === groupKey
   );
@@ -822,7 +824,14 @@ export async function createDuplicateCleanupPlan(
             path: photos.path,
           })
           .from(photos)
-          .where(eq(photos.id, item.photoId))
+          .where(
+            and(
+              eq(photos.id, item.photoId),
+              groupInput.matchType === "exact"
+                ? eq(photos.mediaType, "image")
+                : staticEligible
+            )
+          )
           .get();
         if (
           !photo ||
@@ -1020,6 +1029,12 @@ export async function executeDuplicateCleanupPlan(
       groupKey,
       review.members.map((member) => member.photoId)
     );
+    if (groupItems.some((item) => item.matchType !== matchType)) {
+      throw new DuplicateCleanupPlanError(
+        "STALE_GROUP",
+        "Duplicate match type changed"
+      );
+    }
     matchTypeByGroup.set(groupKey, matchType);
     validateSelection(
       {
@@ -1216,6 +1231,25 @@ export async function executeDuplicateCleanupPlan(
         review
       );
       const memberIds = members.map((member) => member.photoId);
+      const eligible = tx
+        .select({ id: photos.id })
+        .from(photos)
+        .where(
+          and(
+            inArray(photos.id, memberIds),
+            isNull(photos.deletedAt),
+            groupItems[0]?.matchType === "exact"
+              ? eq(photos.mediaType, "image")
+              : staticEligible
+          )
+        )
+        .all();
+      if (eligible.length !== memberIds.length) {
+        throw new DuplicateCleanupPlanError(
+          "STALE_GROUP",
+          "Media changed during cleanup"
+        );
+      }
       const adjacency = new Map<number, number[]>();
       for (const pair of livePairs) {
         adjacency.set(pair.photoAId, [

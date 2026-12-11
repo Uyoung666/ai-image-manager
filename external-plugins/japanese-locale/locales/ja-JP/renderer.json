@@ -2190,6 +2190,7 @@
   "duplicateSensitivityLoose": "広め",
   "duplicateSensitivityUpdated": "重複検出の感度を更新しました。次回のスキャンから適用されます",
   "duplicateSensitivityUpdateFailed": "重複検出の感度を更新できませんでした",
+  "duplicateExactOnly": "画像の類似性を確認できないため、完全に一致するファイルのみを表示しています。再スキャンしてお試しください。",
   "duplicateScanFailed": "重複スキャンに失敗しました",
   "duplicateDetailsLoadFailed": "重複写真の詳細の読み込みに失敗しました",
   "duplicateDetailsRetry": "読み込みを再試行",

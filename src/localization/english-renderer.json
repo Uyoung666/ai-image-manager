@@ -2206,6 +2206,7 @@
   "duplicateCleanupRestoreButtonForBatch": "Undo cleanup batch {{id}}",
   "duplicateCleanupRestoreSuccess": "Restored {{count}} photos from this batch",
   "duplicateCleanupRestoreFailed": "Could not restore this batch. Try again from Recently Deleted.",
+  "duplicateExactOnly": "Visual verification is unavailable. Only identical files are shown. Rescan to retry.",
   "duplicateScanFailed": "Duplicate scan failed",
   "duplicateDetailsLoadFailed": "Failed to load duplicate photo details",
   "duplicateDetailsRetry": "Retry loading",
