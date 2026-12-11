@@ -11,6 +11,7 @@ import {
 } from "drizzle-orm";
 import { getDatabase } from "@/db";
 import { exifData, photos, photoTags, tags } from "@/db/schema";
+import { currentGif } from "./media-eligibility";
 
 const RAW_EXTENSIONS = [
   "cr2",
@@ -296,9 +297,7 @@ function evaluateRule(rule: SmartRule): number[] {
         return db
           .select({ id: photos.id })
           .from(photos)
-          .where(
-            sql`${photos.format} = 'gif' AND ${photos.animationFrameCount} > 1`
-          )
+          .where(sql`${currentGif} AND ${photos.animationFrameCount} > 1`)
           .all()
           .map(({ id }) => id);
       }

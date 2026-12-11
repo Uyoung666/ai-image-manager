@@ -9,9 +9,14 @@ import {
   getGalleryThumbnailSources,
   listGalleryPhotos,
 } from "@/services/gallery-listing";
+import { mediaColumns } from "@/services/media-eligibility";
 import { describeGalleryThumbnails } from "@/services/thumbnail-identity";
 import { getGalleryThumbnailHint } from "@/services/thumbnailer";
-import { isCullPhoto } from "@/utils/cull-photo-format";
+import {
+  classifyMedia,
+  emptyActionScope,
+  supportsMediaCapability,
+} from "@/utils/media-capabilities";
 import { BatchPhotoIdsSchema, ListSchema } from "./shared";
 
 const schema = ListSchema.omit({ offset: true }).extend({
@@ -70,28 +75,43 @@ export const getPhotoActionScope = os
     const rows = getDatabase()
       .select({
         id: photos.id,
-        mediaType: photos.mediaType,
+        ...mediaColumns,
+        path: photos.path,
         filename: photos.filename,
       })
       .from(photos)
       .where(and(inArray(photos.id, input.ids), isNull(photos.deletedAt)))
       .all();
     const byId = new Map(rows.map((row) => [row.id, row]));
-    const imageIds: number[] = [];
-    const cullIds: number[] = [];
-    let videoCount = 0;
+    const scope = emptyActionScope();
     for (const id of new Set(input.ids)) {
       const row = byId.get(id);
-      if (row?.mediaType === "video") {
-        videoCount++;
-      } else if (row?.mediaType === "image") {
-        imageIds.push(id);
-        if (isCullPhoto(row.filename)) {
-          cullIds.push(id);
-        }
+      if (!row) {
+        continue;
+      }
+      scope.selectedCount++;
+      const kind = classifyMedia(row);
+      if (kind === "video") {
+        scope.videoCount++;
+        continue;
+      }
+      scope.imageIds.push(id);
+      if (kind === "still") {
+        scope.cullIds.push(id);
+      } else {
+        scope.gifCount++;
+      }
+      if (kind === "gif-animated") {
+        scope.animatedGifCount++;
+      }
+      if (kind === "gif-unknown") {
+        scope.unknownGifCount++;
+      }
+      if (supportsMediaCapability(row, "sequence")) {
+        scope.staticAnalysisIds.push(id);
       }
     }
-    return { imageIds, cullIds, videoCount };
+    return scope;
   });
 
 export const getPhotoThumbnailVersions = os

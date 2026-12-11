@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { photoOperationActions } from "@/actions/photo-operations";
 
 const actions = vi.hoisted(() => ({
+  getPhotoActionScope: vi.fn(),
   deletePhotos: vi.fn(),
   restorePhotos: vi.fn(),
 }));
@@ -51,4 +52,39 @@ it("reports culling entries whose previous decision no longer applies", async ()
   );
   expect(result.succeededIds).toEqual([1]);
   expect(result.failedIds).toEqual([2]);
+});
+
+it("deduplicates across IPC chunks and retains ordered media scopes and counts", async () => {
+  const ids = Array.from({ length: 1002 }, (_, index) => 1002 - index);
+  actions.getPhotoActionScope.mockImplementation(
+    ({ ids: chunk }: { ids: number[] }) => ({
+      selectedCount: chunk.length,
+      imageIds: chunk.filter((id) => id !== 1),
+      cullIds: chunk.filter((id) => id > 2),
+      staticAnalysisIds: chunk.filter((id) => id > 2),
+      videoCount: Number(chunk.includes(1)),
+      gifCount: Number(chunk.includes(2)),
+      animatedGifCount: Number(chunk.includes(2)),
+      unknownGifCount: 0,
+    })
+  );
+  const scope = await photoOperationActions.getActionScope([
+    ...ids,
+    1002,
+    1,
+    2,
+  ]);
+  expect(
+    actions.getPhotoActionScope.mock.calls.map(([arg]) => arg.ids.length)
+  ).toEqual([1000, 2]);
+  expect(scope).toMatchObject({
+    selectedCount: 1002,
+    imageIds: ids.slice(0, -1),
+    cullIds: ids.slice(0, -2),
+    staticAnalysisIds: ids.slice(0, -2),
+    videoCount: 1,
+    gifCount: 1,
+    animatedGifCount: 1,
+    unknownGifCount: 0,
+  });
 });

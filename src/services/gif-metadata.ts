@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, gt, isNull, lte, or, sql } from "drizzle-orm";
 import sharp from "sharp";
 import type { getDatabase } from "@/db";
 import { photos } from "@/db/schema";
@@ -10,11 +10,14 @@ import {
   photoWorkVersionColumns,
   photoWorkVersionMatch,
 } from "./ai/photo-version";
+import { gifSource } from "./media-eligibility";
 import { invalidateSmartAlbumCache } from "./smart-album-engine";
 
 export const gifMetadataColumns = {
   animationDurationMs: photos.animationDurationMs,
-  animationFrameCount: photos.animationFrameCount,
+  animationFrameCount: sql<
+    number | null
+  >`CASE WHEN ${photos.contentRevision} = ${photos.metadataRevision} THEN ${photos.animationFrameCount} END`,
   animationLoopCount: photos.animationLoopCount,
 };
 
@@ -33,8 +36,11 @@ export async function backfillGifMetadata(
     .where(
       and(
         aiSourceReady,
-        eq(photos.format, "gif"),
-        isNull(photos.animationFrameCount),
+        gifSource,
+        or(
+          isNull(photos.animationFrameCount),
+          lte(photos.animationFrameCount, 0)
+        ),
         gt(photos.id, afterId)
       )
     )
@@ -65,9 +71,15 @@ export async function backfillGifMetadata(
       changed =
         db
           .update(photos)
-          .set(metadata)
+          .set({ ...metadata, format: "gif" })
           .where(
-            and(photoWorkVersionMatch(row), isNull(photos.animationFrameCount))
+            and(
+              photoWorkVersionMatch(row),
+              or(
+                isNull(photos.animationFrameCount),
+                lte(photos.animationFrameCount, 0)
+              )
+            )
           )
           .run().changes > 0 || changed;
     } catch {

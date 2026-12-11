@@ -1,5 +1,14 @@
-export function isCullPhoto(filename: string): boolean {
-  return !filename.toLowerCase().endsWith(".gif");
+import { VIDEO_MIME_TYPES } from "@/types/media";
+import { type MediaFacts, supportsMediaCapability } from "./media-capabilities";
+export function isCullPhoto(source: string | MediaFacts): boolean {
+  const media = typeof source === "string" ? { filename: source } : source;
+  const filename = media.filename ?? "";
+  return (
+    !Object.hasOwn(
+      VIDEO_MIME_TYPES,
+      filename.slice(filename.lastIndexOf(".")).toLowerCase()
+    ) && supportsMediaCapability(media, "culling")
+  );
 }
 
 export function cullSourceStatusKey(

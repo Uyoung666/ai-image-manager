@@ -75,7 +75,7 @@ afterEach(async () => {
   await runtime.cleanup();
 });
 
-it("keeps videos out of photo actions, and keeps GIFs out of culling only", async () => {
+it("keeps videos out of photo actions, and excludes unknown GIFs from photography actions", async () => {
   const [video, gif, photo, trashed] = db
     .insert(photos)
     .values([
@@ -95,6 +95,11 @@ it("keeps videos out of photo actions, and keeps GIFs out of culling only", asyn
   expect(await call(getPhotoActionScope, { ids })).toEqual({
     imageIds: [photo.id, gif.id],
     cullIds: [photo.id],
+    staticAnalysisIds: [photo.id],
+    selectedCount: 3,
+    gifCount: 1,
+    animatedGifCount: 0,
+    unknownGifCount: 1,
     videoCount: 1,
   });
   expect(await call(countCullSourcePhotos, { photoIds: ids })).toBe(1);

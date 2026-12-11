@@ -1,5 +1,6 @@
 import { ipc } from "@/ipc/manager";
 import { VIDEO_IMPORT_SETTING } from "@/types/media";
+import { emptyActionScope } from "@/utils/media-capabilities";
 import { openFolderDialog } from "./shell";
 
 export async function selectFolderToRescan() {
@@ -23,19 +24,27 @@ export async function writeVideoImportSetting(enabled: boolean): Promise<void> {
   });
 }
 export const photoOperationActions = {
-  async getActionScope(ids: number[]) {
-    const imageIds: number[] = [];
-    const cullIds: number[] = [];
-    let videoCount = 0;
+  async getActionScope(input: number[]) {
+    const ids = [...new Set(input)];
+    const result = emptyActionScope();
     for (let offset = 0; offset < ids.length; offset += 1000) {
       const scope = await ipc.client.photos.getPhotoActionScope({
         ids: ids.slice(offset, offset + 1000),
       });
-      imageIds.push(...scope.imageIds);
-      cullIds.push(...scope.cullIds);
-      videoCount += scope.videoCount;
+      for (const key of ["imageIds", "cullIds", "staticAnalysisIds"] as const) {
+        result[key].push(...scope[key]);
+      }
+      for (const key of [
+        "selectedCount",
+        "videoCount",
+        "gifCount",
+        "animatedGifCount",
+        "unknownGifCount",
+      ] as const) {
+        result[key] += scope[key];
+      }
     }
-    return { imageIds, cullIds, videoCount };
+    return result;
   },
   deletePhoto: (input: Parameters<typeof ipc.client.photos.deletePhoto>[0]) =>
     ipc.client.photos.deletePhoto(input),

@@ -54,6 +54,8 @@ describe("manual album visibility", () => {
         format TEXT,
         animation_duration_ms INTEGER,
         animation_frame_count INTEGER,
+        content_revision INTEGER NOT NULL DEFAULT 0,
+        metadata_revision INTEGER NOT NULL DEFAULT 0,
         animation_loop_count INTEGER,
         thumbnail_path TEXT,
         is_indexed INTEGER NOT NULL DEFAULT 0,
