@@ -29,6 +29,21 @@ function createMouseEvent(
 }
 
 describe("usePhotoSelection", () => {
+  it("keeps a selected sequence member when the loaded selection changes", () => {
+    const { result, rerender } = renderHook(
+      ({ validIds }) =>
+        usePhotoSelection("sequence-member-detail", mockPhotos, { validIds }),
+      { initialProps: { validIds: [1, 2, 80] }, wrapper }
+    );
+
+    act(() => result.current.selectAllIds([1, 2, 80]));
+    act(() => result.current.handleKeyboardSelect(80));
+    expect(result.current.selectedIds).toEqual(new Set([80]));
+
+    rerender({ validIds: [1, 2, 80, 81] });
+    expect(result.current.selectedIds).toEqual(new Set([80]));
+  });
+
   it("preserves valid sequence members missing from loaded pages across appends", () => {
     const { result, rerender } = renderHook(
       ({ photos }) =>

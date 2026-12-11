@@ -162,11 +162,11 @@ export function usePhotoSelection(
       const idx = photos.findIndex((p) => p.id === id);
       if (idx >= 0) {
         setLastClickedIdx(idx);
-        saveSession(routeKey, {
-          selectedIds: [id],
-          lastClickedIdx: idx,
-        });
       }
+      saveSession(routeKey, {
+        selectedIds: [id],
+        lastClickedIdx: idx >= 0 ? idx : lastClickedIdxRef.current,
+      });
     },
     [photos, routeKey, saveSession]
   );
