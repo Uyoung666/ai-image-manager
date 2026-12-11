@@ -391,7 +391,7 @@ for (const size of SIZES) {
     if (viewportWidth <= 980) {
       await expect(page.locator(".home-toolbar-compact-context")).toBeVisible();
       await expect(page.locator(".home-toolbar-compact-context")).toContainText(
-        "photos"
+        "180 items"
       );
     }
     if (viewportWidth <= 1120) {

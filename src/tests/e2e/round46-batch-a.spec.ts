@@ -201,7 +201,7 @@ test("mixed media summary, restart, and cleanup session exclusions", async () =>
     app = undefined;
     page = await launch();
     await expect(
-      page.getByText("14 张照片", { exact: true }).filter({ visible: true })
+      page.getByText("14 项素材", { exact: true }).filter({ visible: true })
     ).toBeVisible();
     expect(query("select count(*) n from photos")[0].n).toBe(14);
     await page

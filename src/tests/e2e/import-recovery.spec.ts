@@ -128,7 +128,7 @@ test("an interrupted committed batch resumes across two launches", async () => {
       })
       .toBe(60);
     await expect(
-      page.getByText("60 张照片", { exact: true }).filter({ visible: true })
+      page.getByText("60 项素材", { exact: true }).filter({ visible: true })
     ).toBeVisible();
     await expect
       .poll(() =>
@@ -163,7 +163,7 @@ test("an interrupted committed batch resumes across two launches", async () => {
     app = undefined;
     page = await launch();
     await expect(
-      page.getByText("60 张照片", { exact: true }).filter({ visible: true })
+      page.getByText("60 项素材", { exact: true }).filter({ visible: true })
     ).toBeVisible();
     expect(query("select count(*) n from photos")[0].n).toBe(60);
     await expect
