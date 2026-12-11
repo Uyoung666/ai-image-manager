@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import sharp, { type OverlayOptions } from "sharp";
+import { gifCoverPage } from "../../scripts/gif-frames.mjs";
 import { resolveHeifInput } from "./heif-input";
 import {
   applyExifOrientation,
@@ -106,8 +107,8 @@ export async function openDeliveryImage(source: string) {
     throw new Error("No embedded RAW preview available");
   }
   const input = typeof decoded === "string" ? await readFile(decoded) : decoded;
-  const pipeline = sharp(input);
-  const metadata = await pipeline.metadata();
+  const metadata = await sharp(input).metadata();
+  const pipeline = sharp(input, { page: await gifCoverPage(input, metadata) });
   // HEIF decoding already applies orientation. RAW previews may need the container's EXIF.
   const orientation = await resolveImageOrientation(
     raw ? source : input,

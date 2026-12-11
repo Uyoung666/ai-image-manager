@@ -118,12 +118,14 @@ import {
 import { VIDEO_MIME_TYPES } from "@/types/media";
 import { getDataPath, initDataPath } from "@/utils/data-path";
 import { getFolderPaths } from "@/utils/folder-paths";
+import { isGifPath } from "@/utils/media-capabilities";
 import { isBenignRendererErrorMessage } from "@/utils/renderer-error-filter";
 import {
   createWindowsAppDetails,
   getWindowsAppId,
 } from "@/utils/windows-app-details";
 import { cleanupBrokenLegacyStartMenuShortcut } from "@/utils/windows-shortcut-cleanup";
+import { gifCoverPage } from "../scripts/gif-frames.mjs";
 import { IPC_CHANNELS, inDevelopment } from "./constants";
 import { ASCII_OCEAN_MANIFEST } from "./plugins/builtins/ascii-ocean-manifest";
 import { NEBULA_GLASS_MANIFEST } from "./plugins/builtins/nebula-glass-manifest";
@@ -1384,7 +1386,18 @@ ipcMain.handle("clipboard:copy-image", async (event, filePath: string) => {
     return false;
   }
   try {
-    const img = nativeImage.createFromPath(filePath);
+    const img = isGifPath(filePath)
+      ? nativeImage.createFromBuffer(
+          await sharp(filePath, {
+            page: await gifCoverPage(
+              filePath,
+              await sharp(filePath).metadata()
+            ),
+          })
+            .png()
+            .toBuffer()
+        )
+      : nativeImage.createFromPath(filePath);
     if (img.isEmpty()) {
       log.warn({ filePath }, "clipboard:copy-image — nativeImage is empty");
       return false;

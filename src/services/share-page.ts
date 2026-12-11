@@ -5,8 +5,9 @@ import {
   assertUnchangedSource,
 } from "@/services/library-file-guard";
 import { openDeliveryImage } from "@/services/photo-delivery-jpeg";
-import { getThumbnailDir } from "@/services/thumbnailer";
+import { getThumbnailDir, hasCurrentGifPoster } from "@/services/thumbnailer";
 import { DEFAULT_DELIVERY_DISCLOSURE } from "@/types/photo-delivery";
+import { requiresStaticFrameWarning } from "@/utils/media-capabilities";
 import { resolveSafePath } from "@/utils/path-security";
 import {
   type DeliveryPhoto,
@@ -291,7 +292,10 @@ async function renderSharePreview(photo: DeliveryPhoto) {
     photo.metadataRevision === photo.contentRevision
       ? resolveSafePath(photo.thumbnailPath, [cacheRoot])
       : null;
-  if (thumbPath?.toLowerCase().endsWith(".webp")) {
+  if (
+    thumbPath?.toLowerCase().endsWith(".webp") &&
+    (!requiresStaticFrameWarning(photo) || hasCurrentGifPoster(photo))
+  ) {
     try {
       return await encodeSharePreview(
         sharp(await readFile(thumbPath)).autoOrient()

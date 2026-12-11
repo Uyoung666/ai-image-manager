@@ -17,6 +17,7 @@ import {
 import { registerGalleryCleanup } from "@/utils/gallery-lifecycle";
 import { recordGalleryMediaStat } from "@/utils/gallery-perf";
 import { createLogger } from "@/utils/logger";
+import { isGifPath } from "@/utils/media-capabilities";
 import { resolveSafePath } from "@/utils/path-security";
 import { PrioritySemaphore } from "@/utils/priority-semaphore";
 import { gifCoverPage } from "../../scripts/gif-frames.mjs";
@@ -399,7 +400,9 @@ export function getThumbnailSize(size: ThumbSize): number {
 export function getThumbnailPath(imagePath: string, size: ThumbSize): string {
   const hash = crypto
     .createHash("md5")
-    .update(`${imagePath}_${size}_v4_${dprScale}`)
+    .update(
+      `${imagePath}_${size}_v4_${dprScale}${isGifPath(imagePath) ? "-gif2" : ""}`
+    )
     .digest("hex");
   return path.join(thumbnailDir, `${hash}.webp`);
 }
@@ -843,7 +846,10 @@ async function doGenerate(
       options.orientation ??
       (await resolveImageOrientation(imagePath, inputMetadata));
     const pipeline = applyExifOrientation(
-      sharp(input, { failOn: "none" }),
+      sharp(input, {
+        failOn: "none",
+        page: await gifCoverPage(input, inputMetadata),
+      }),
       orientation
     )
       .resize(targetSize, targetSize, {
@@ -896,7 +902,10 @@ async function doGenerate(
 }
 
 function gallerySourcePrefix(imagePath: string): string {
-  return `g-${crypto.createHash("md5").update(imagePath).digest("hex")}-`;
+  return `g-${crypto
+    .createHash("md5")
+    .update(isGifPath(imagePath) ? `${imagePath}-gif2` : imagePath)
+    .digest("hex")}-`;
 }
 
 function indexGalleryVariant(name: string): void {
@@ -985,14 +994,19 @@ async function encodeGalleryVariant(
   // The managed preview was already validated and has corrected orientation.
   // Read it once; repeated sharp(path).metadata()/encode opens contend with IO.
   let orientation = knownOrientation;
+  let page = 0;
   if (typeof preview === "string") {
     preview = await fs.promises.readFile(preview);
   }
-  if (!orientation) {
+  if (!orientation || isGifPath(imagePath)) {
     const metadata = await sharp(preview, { failOn: "none" }).metadata();
-    orientation = await resolveImageOrientation(imagePath, metadata);
+    page = await gifCoverPage(preview, metadata);
+    orientation ??= await resolveImageOrientation(imagePath, metadata);
   }
-  return applyExifOrientation(sharp(preview, { failOn: "none" }), orientation)
+  return applyExifOrientation(
+    sharp(preview, { failOn: "none", page }),
+    orientation
+  )
     .resize(edge, edge, { fit: "inside", withoutEnlargement: true })
     .webp({ quality: 85, effort: 1 })
     .toBuffer({ resolveWithObject: true });
@@ -1073,6 +1087,31 @@ function repairedPreviewPath(
     REPAIRED_PREVIEW_SUFFIX.test(candidate)
     ? candidate
     : undefined;
+}
+
+/** Only a current, source-bound poster may be reused for static GIF delivery. */
+export function hasCurrentGifPoster(
+  photo: LegacyThumbnailEvidence & { path: string }
+) {
+  if (
+    !(isGifPath(photo.path) && photo.thumbnailPath) ||
+    photo.metadataRevision !== photo.contentRevision ||
+    photo.sourceSize === null ||
+    photo.sourceMtimeMs === null ||
+    photo.sourceCtimeMs === null
+  ) {
+    return false;
+  }
+  const identity = thumbnailSourceIdentity({
+    size: photo.sourceSize,
+    mtimeMs: photo.sourceMtimeMs,
+    ctimeMs: photo.sourceCtimeMs,
+  });
+  return (
+    photo.thumbnailPath ===
+      getVersionedThumbnailPath(photo.path, "md", identity) ||
+    Boolean(repairedPreviewPath(photo.path, identity, photo.thumbnailPath))
+  );
 }
 
 function galleryRepairSuffix(preview?: string): string {

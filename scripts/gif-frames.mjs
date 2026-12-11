@@ -97,35 +97,32 @@ function nearDuplicate(a, b) {
 }
 
 export async function gifCoverPage(input, metadata) {
-  if (
-    metadata.format !== "gif" ||
-    (metadata.pages ?? 1) <= 1 ||
-    !canSample(metadata, 3)
-  ) {
+  const count = metadata.pages ?? 1;
+  if (metadata.format !== "gif" || count <= 1) {
     return 0;
   }
-  try {
-    if (!isBlank(await samplePixels(input, 0))) {
-      return 0;
-    }
-    const pages = gifSamplePages(metadata.pages, metadata.delay);
-    for (const page of [
-      ...new Set([
-        Math.floor(metadata.pages / 2),
-        ...pages,
-        metadata.pages - 1,
-      ]),
-    ]
-      .filter((page) => page > 0)
-      .slice(0, 2)) {
+  const pixels = metadata.width * (metadata.pageHeight ?? metadata.height);
+  if (!(pixels > 0 && pixels <= PIXEL_LIMIT)) {
+    throw new Error("GIF_FRAME_LIMIT");
+  }
+  // Page zero never needs to replay earlier frames. Bound all additional seeks.
+  const budget = [3, 2].find((n) => canSample(metadata, n)) ?? 1;
+  const pages = [
+    0,
+    Math.floor(count / 2),
+    ...gifSamplePages(count, metadata.delay),
+    count - 1,
+  ];
+  for (const page of [...new Set(pages)].slice(0, budget)) {
+    try {
       if (!isBlank(await samplePixels(input, page))) {
         return page;
       }
+    } catch {
+      // A damaged candidate need not invalidate a later composited frame.
     }
-  } catch {
-    // The standard thumbnail pipeline handles first-frame failures.
   }
-  return 0;
+  throw new Error("GIF_NO_USABLE_FRAME");
 }
 
 export async function gifEmbeddingDecoders(input, metadata) {

@@ -5,6 +5,7 @@ import {
   resolveImageOrientation,
 } from "@/services/image-orientation";
 import { extractRawPreview, isRawFile } from "@/services/raw-preview";
+import { gifCoverPage } from "../../scripts/gif-frames.mjs";
 import { resolveHeifInput } from "./heif-input";
 
 const IMAGE_SEARCH_PREVIEW_SIZE = 96;
@@ -39,7 +40,10 @@ export async function createImageSearchPreview(
     const metadata = await sharp(input, { failOn: "none" }).metadata();
     const orientation = await resolveImageOrientation(imagePath, metadata);
     const buffer = await applyExifOrientation(
-      sharp(input, { failOn: "none" }),
+      sharp(input, {
+        failOn: "none",
+        page: await gifCoverPage(input, metadata),
+      }),
       orientation
     )
       .resize(IMAGE_SEARCH_PREVIEW_SIZE, IMAGE_SEARCH_PREVIEW_SIZE, {

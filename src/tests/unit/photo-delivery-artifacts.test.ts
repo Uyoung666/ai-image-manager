@@ -9,17 +9,34 @@ import exifr from "exifr";
 import sharp from "sharp";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import yauzl from "yauzl";
-import { appSettings, exifData, photos, photoTags, tags } from "@/db/schema";
+import {
+  appSettings,
+  cloudConfigs,
+  exifData,
+  photos,
+  photoTags,
+  tags,
+} from "@/db/schema";
 import { exportPhotos } from "@/ipc/photos/handlers/export";
+import { uploadPhoto } from "@/services/cloud/cloud-manager";
 import { generateSharePage } from "@/services/share-page";
 import { TestRuntime } from "@/tests/helpers/test-runtime";
 
+const upload = vi.hoisted(() => vi.fn(async () => "mock"));
+vi.mock("@/services/credential-vault", () => ({
+  decrypt: () => "{}",
+  needsMigration: () => false,
+}));
+vi.mock("@/services/cloud/webdav-provider", () => ({
+  webdavProvider: { upload },
+}));
 const state = vi.hoisted(() => ({ db: undefined as unknown, cache: "" }));
 const JPEG_PREVIEW = /data:image\/jpeg;base64,([^"]+)/;
 const SHARE_DATA = /var data=(\[.*\]);/;
 vi.mock("@/db", () => ({ getDatabase: () => state.db }));
 vi.mock("@/services/thumbnailer", () => ({
   getThumbnailDir: () => state.cache,
+  hasCurrentGifPoster: () => false,
 }));
 
 let sqlite: Database.Database;
@@ -417,4 +434,62 @@ it("applies disclosure to both HTML outputs and strips cached preview metadata",
   const metadata = await sharp(Buffer.from(preview ?? "", "base64")).metadata();
   expect(metadata).toMatchObject({ format: "jpeg", width: 600, height: 300 });
   expect(metadata.exif).toBeUndefined();
+});
+
+it("preserves animated originals in archives and cloud payloads, and delivers a visible static frame", async () => {
+  const source = await sharp(Buffer.from([0, 0, 0, 0, 0, 190, 0, 255]), {
+    raw: { width: 1, height: 2, pageHeight: 1, channels: 4 },
+  })
+    .gif({ delay: [100, 150] })
+    .toBuffer();
+  const id = await addPhoto("Motion.GIF", source);
+  expect(
+    entry(
+      await exportArchive({ ids: [id], format: "original" }),
+      "photos/Motion.GIF"
+    )
+  ).toEqual(source);
+  const cfg = db
+    .insert(cloudConfigs)
+    .values({ name: "local", provider: "webdav", configJson: "{}" })
+    .returning()
+    .get();
+  await uploadPhoto(id, cfg.id);
+  expect(upload).toHaveBeenCalledWith(
+    source,
+    expect.any(String),
+    "image/gif",
+    {}
+  );
+  const compressed = entry(
+    await exportArchive({
+      ids: [id],
+      format: "compressed",
+      applyWatermark: false,
+    }),
+    "photos/photo-0001.jpg"
+  );
+  const share = await generateSharePage([id]);
+  const preview = Buffer.from(JPEG_PREVIEW.exec(share)?.[1] ?? "", "base64");
+  const { convertPhotos } = await import("@/ipc/photos/handlers/mutations");
+  const input = { ids: [id], format: "png" as const, outputDir: runtime.root };
+  expect(await call(convertPhotos, input)).toMatchObject({
+    converted: 1,
+    failed: 0,
+    skipped: 0,
+  });
+  expect(await call(convertPhotos, input)).toMatchObject({
+    converted: 0,
+    failed: 1,
+  });
+  for (const image of [
+    preview,
+    compressed,
+    await fs.promises.readFile(path.join(runtime.root, "Motion.png")),
+  ]) {
+    expect((await sharp(image).raw().toBuffer())[1]).toBeGreaterThan(160);
+  }
+  expect(
+    await fs.promises.readFile(path.join(runtime.root, "Motion.GIF"))
+  ).toEqual(source);
 });

@@ -4,7 +4,10 @@ import { eq } from "drizzle-orm";
 import { getDatabase } from "@/db";
 import { cloudConfigs, cloudSyncLog, photos } from "@/db/schema";
 import { decrypt, encrypt, needsMigration } from "@/services/credential-vault";
-import { assertLibraryFileReady } from "@/services/library-file-guard";
+import {
+  assertLibraryFileReady,
+  assertUnchangedSource,
+} from "@/services/library-file-guard";
 import { PHOTO_ACTION_IMAGE_REQUIRED } from "@/types/media";
 import type { CloudProvider, CloudProviderType } from "./abstract-provider";
 import { s3Provider } from "./s3-provider";
@@ -59,7 +62,7 @@ export async function uploadPhoto(
 ): Promise<string> {
   const db = getDatabase();
   const photo = db.select().from(photos).where(eq(photos.id, photoId)).get();
-  if (!photo) {
+  if (!photo || photo.deletedAt != null) {
     throw new Error("照片不存在");
   }
   if (photo.mediaType === "video") {
@@ -91,9 +94,10 @@ export async function uploadPhoto(
   const config = JSON.parse(plaintext);
   const provider = getProvider(cfg.provider as CloudProviderType);
 
-  assertLibraryFileReady(photo);
+  const before = assertLibraryFileReady(photo);
   const buffer = fs.readFileSync(photo.path);
-  const ext = path.extname(photo.filename);
+  assertUnchangedSource(photo, before);
+  const ext = path.extname(photo.filename).toLowerCase();
   const remotePath = buildPhotoRemotePath(photo.id, photo.filename);
 
   // Log pending

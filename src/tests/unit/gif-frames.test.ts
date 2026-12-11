@@ -50,3 +50,23 @@ it("finds seek frames by elapsed time and rejects truncated data", async () => {
   ).toEqual([0, 0, 1, 1, 2, 2]);
   expect(() => readGifTimeline(input.subarray(0, input.length - 2))).toThrow();
 });
+
+it.each([
+  0, 255,
+])("avoids a blank first page (%i) for static output", async (value) => {
+  const bytes = await sharp(
+    Buffer.from([value, value, value, 255, 0, 190, 0, 255]),
+    { raw: { width: 1, height: 2, pageHeight: 1, channels: 4 } }
+  )
+    .gif({ delay: [100, 100] })
+    .toBuffer();
+  const metadata = await sharp(bytes).metadata();
+  const page = await gifCoverPage(bytes, metadata);
+  expect(page).toBe(1);
+  expect(
+    Array.from(await sharp(bytes, { page }).removeAlpha().raw().toBuffer())
+  ).toEqual([0, 190, 0]);
+  await expect(
+    gifCoverPage(bytes, { ...metadata, width: 20_000_000 })
+  ).rejects.toThrow("GIF_FRAME_LIMIT");
+});

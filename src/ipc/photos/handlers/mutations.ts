@@ -38,7 +38,10 @@ import { deleteColorVectors, deletePhotoVectors } from "@/services/ai-embedder";
 import { repairUnassignedLibraryPhotos } from "@/services/explicit-library-folders";
 import { notifyLibraryChange } from "@/services/library-change";
 import { observeLibraryPhoto } from "@/services/library-content-refresh";
-import { assertLibraryFileReady } from "@/services/library-file-guard";
+import {
+  assertLibraryFileReady,
+  assertUnchangedSource,
+} from "@/services/library-file-guard";
 import { readLibraryFileEvidence } from "@/services/library-relink";
 import {
   getLibraryRootPaths,
@@ -69,7 +72,9 @@ import {
   type TrashOperationFailure,
   type TrashOperationResult,
 } from "@/services/trash-operations";
+import { classifyMedia } from "@/utils/media-capabilities";
 import { resolveSafePath } from "@/utils/path-security";
+import { gifCoverPage } from "../../../../scripts/gif-frames.mjs";
 import { BatchPhotoIdsSchema, IdSchema, TrashListSchema } from "./shared";
 import { invalidateIndexStatsCache, invalidateStatsCache } from "./stats";
 
@@ -658,6 +663,8 @@ export const convertPhotos = os
     const db = getDatabase();
     const sharp = (await import("sharp")).default;
     let converted = 0;
+    let failed = 0;
+    let skipped = 0;
 
     const outputDir =
       input.outputDir || path.join(nodeOs.tmpdir(), `convert-${Date.now()}`);
@@ -665,19 +672,35 @@ export const convertPhotos = os
       fs.mkdirSync(outputDir, { recursive: true });
     }
 
-    for (const id of input.ids) {
+    for (const id of new Set(input.ids)) {
       const photo = db
         .select()
         .from(photos)
-        .where(and(eq(photos.id, id), eq(photos.mediaType, "image")))
+        .where(
+          and(
+            eq(photos.id, id),
+            eq(photos.mediaType, "image"),
+            isNull(photos.deletedAt)
+          )
+        )
         .get();
       if (!photo) {
+        skipped++;
         continue;
       }
       try {
-        assertLibraryFileReady(photo);
-        let pipeline = sharp(photo.path).rotate();
-        const meta = await pipeline.metadata();
+        const before = assertLibraryFileReady(photo);
+        // Reuse the same bounded input for sampling and conversion. On Windows
+        // this also avoids libvips holding a cached file handle on the original.
+        const source =
+          classifyMedia(photo).startsWith("gif-") &&
+          before.size <= 64 * 1024 ** 2
+            ? await fs.promises.readFile(photo.path)
+            : photo.path;
+        const meta = await sharp(source).metadata();
+        let pipeline = sharp(source, {
+          page: await gifCoverPage(source, meta),
+        }).rotate();
 
         if (input.maxWidth && meta.width && meta.width > input.maxWidth) {
           pipeline = pipeline.resize(input.maxWidth);
@@ -696,14 +719,16 @@ export const convertPhotos = os
         const buffer = await pipeline
           .toFormat(input.format, { quality: input.quality })
           .toBuffer();
-        fs.writeFileSync(outPath, buffer);
+        assertUnchangedSource(photo, before);
+        await fs.promises.writeFile(outPath, buffer, { flag: "wx" });
         converted++;
       } catch (e) {
+        failed++;
         console.error(`[Convert] Error converting photo ${id}:`, e);
       }
     }
 
-    return { converted, outputDir };
+    return { converted, failed, skipped, outputDir };
   });
 
 export const clearThumbCache = os.handler(async () => {

@@ -3,6 +3,7 @@ import { getDatabase } from "@/db";
 import { exifData, photos, photoTags, tags } from "@/db/schema";
 import { PHOTO_ACTION_IMAGE_REQUIRED } from "@/types/media";
 import type { DeliveryDisclosure } from "@/types/photo-delivery";
+import { requiresStaticFrameWarning } from "@/utils/media-capabilities";
 
 export type DeliveryPhoto = typeof photos.$inferSelect;
 
@@ -57,6 +58,7 @@ export function deliveryMetadata(
     : [];
   const capture =
     disclosure.captureDetails &&
+    !requiresStaticFrameWarning(photo) &&
     photo.metadataRevision === photo.contentRevision
       ? db.select().from(exifData).where(eq(exifData.photoId, photo.id)).get()
       : undefined;
