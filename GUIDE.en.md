@@ -1,8 +1,8 @@
-# AI Image Manager v2.2.12 User Guide
+# AI Image Manager v2.3.0 User Guide
 
 > A local-first photo manager for Windows. Build an index over your existing folders, then search, organize, curate, analyze, export, and share your library.
 
-This guide covers installation and library management in [v2.2.12](https://github.com/Uyoung666/ai-image-manager/releases/tag/v2.2.12). The XMP/ACR project handoff, JPEG export options, and share-page disclosure controls described below apply to development version 2.2.13.
+This guide covers v2.3.0. After upgrading, rescan existing folders to add their videos to the library.
 
 ---
 
@@ -61,6 +61,10 @@ The one-day 10,000-photo run included import, thumbnail/EXIF/hash preparation, a
 
 The app accepts JPG, JPEG, PNG, WebP, AVIF, TIFF, TIF, HEIC, HEIF, GIF, BMP, ICO, plus camera RAW formats including CR2, CR3, NEF, NRW, ARW, SRF, SR2, DNG, ORF, RW2, RAF, PEF, RWL, 3FR, and RAW: 27 extensions in total.
 
+Video import is on by default for MP4, MOV, M4V, WebM, MKV and AVI. You can turn it off in Settings. If the app cannot play a particular codec, open the video in the system player.
+
+Hover over a GIF in the gallery or search discovery cards to preview it. Pause or scrub in the lightbox. AI indexing analyzes multiple frames. Static exports use a representative frame. Export the original to keep the animation. For mixed selections, check how many items the action will process or skip.
+
 HEIC / HEIF use built-in offline decoding without additional system codecs for imports, thumbnails, full previews, AI analysis and face processing. Primary-image selection, orientation and color are handled, and 10-bit HEIF is converted for display and analysis; not every HEIF encoding variant is supported. Imports reuse model input caches to reduce repeated decoding. AI progress updates per photo and distinguishes decoding, model and inference failures.
 
 RAW thumbnails, previews, and AI analysis primarily use embedded JPEG previews read with ExifTool. RAW files without a usable embedded preview may have limited support.
@@ -74,7 +78,7 @@ RAW thumbnails, previews, and AI analysis primarily use embedded JPEG previews r
 Quit the app and back up its data directory before upgrading. Keep the existing data directory and original photo folders. For a manual upgrade, download the matching installer from [GitHub Releases](https://github.com/Uyoung666/ai-image-manager/releases/latest) and install over your existing copy. For ZIP builds, extract the new version into a new directory and keep using the existing data directory.
 
 - **v2.2.4 and v2.2.5** report “Redirect was cancelled” when the updater follows a GitHub download redirect. Upgrade manually once. Use the same steps if you run into the download error.
-- **Setup and MSI installations with the updater enabled** can check for v2.2.12 under **Settings → Software Update**. Eligible v2.2.11 installations can use a delta package. Other supported installations use the full package. Upgrade ZIP builds and MSI installations with the updater disabled manually.
+- **Setup and MSI installations with the updater enabled** can check for updates under **Settings → Software Update**. The app selects an available package for your installation. Upgrade ZIP builds and MSI installations with the updater disabled manually.
 - The app migrates an existing library database as needed when it opens. For libraries that still need the source schema introduced in v2.2.9, the app saves a `pre-library-reliability-*.db` database snapshot under `data/backups/` in the app data directory before migrating. Background checks then verify sources and fill in file fingerprints in batches.
 - Source status updates as checks progress. You can normally keep using the existing AI index. When photo content changes, the app refreshes that photo as needed. If the app reports an incompatible index, follow [Index upgrades and rebuilding](#index-upgrades-and-rebuilding).
 - To return to an earlier app version, quit the app and restore a pre-upgrade backup compatible with that version. The automatic snapshot contains only the database. Use a pre-upgrade backup of the app data directory for a complete restore.
