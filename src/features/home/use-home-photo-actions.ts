@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { photoOperationActions } from "@/actions/photo-operations";
 import { openInExplorer } from "@/actions/shell";
+import { useDeleteMedia } from "@/hooks/use-photo-action-scope";
 import { usePhotoDeleteUndo } from "@/hooks/use-photo-delete-undo";
 import { queryClient } from "@/providers/QueryProvider";
 import type { Photo } from "@/types/photo";
@@ -27,7 +28,6 @@ export function useHomePhotoActions({
   setSearchResults,
 }: Options) {
   const { t } = useTranslation();
-  const notifyDeleted = usePhotoDeleteUndo();
 
   const [renameDialogOpen, setRenameDialogOpen] = useState(false);
 
@@ -55,6 +55,8 @@ export function useHomePhotoActions({
 
   const [pendingDeleteIds, setPendingDeleteIds] = useState<number[]>([]);
 
+  const deleteMedia = useDeleteMedia(pendingDeleteIds);
+  const notifyDeleted = usePhotoDeleteUndo(deleteMedia);
   const [pendingDeleteSequenceGroup, setPendingDeleteSequenceGroup] =
     useState(false);
 
@@ -234,6 +236,7 @@ export function useHomePhotoActions({
     cullPhotoIds,
     setCullPhotoIds,
     pendingDeleteIds,
+    deleteMedia,
     setPendingDeleteIds,
     pendingDeleteSequenceGroup,
     setPendingDeleteSequenceGroup,

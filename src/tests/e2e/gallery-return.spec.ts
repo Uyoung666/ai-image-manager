@@ -718,7 +718,7 @@ for (const size of SIZES) {
 
 const EDIT_TAGS = /^Edit tags for /;
 const EXPORT_TITLE = /^Export \d+ photos$/;
-const SELECT_LOADED = /^Select the \d+ currently loaded photos$/;
+const SELECT_LOADED = /^Select the \d+ currently loaded items$/;
 
 async function selectAllPhotos() {
   const first = page.locator('[data-photo-id][role="option"]').first();
@@ -910,9 +910,9 @@ for (const size of SIZES) {
     await deleteDialog
       .getByRole("button", { name: "Delete", exact: true })
       .click();
-    const deleteToast = page
-      .locator("[data-sonner-toast]")
-      .filter({ hasText: `Deleted ${changedTags + 1} photos` });
+    const deleteToast = page.locator("[data-sonner-toast]").filter({
+      hasText: `Moved ${changedTags + 1} photos to Recently Deleted`,
+    });
     await expect(
       deleteToast.getByRole("button", {
         name: "View recently deleted",
@@ -1198,7 +1198,7 @@ for (const size of SIZES) {
         .click();
       await page
         .locator("[data-sonner-toast]")
-        .filter({ hasText: `Deleted ${count} photos` })
+        .filter({ hasText: `Moved ${count} photos to Recently Deleted` })
         .getByRole("button", { name: "Undo", exact: true })
         .click();
       await expect(

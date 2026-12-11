@@ -1375,6 +1375,7 @@ function HomePage() {
     cullPhotoIds,
     setCullPhotoIds,
     pendingDeleteIds,
+    deleteMedia,
     setPendingDeleteIds,
     pendingDeleteSequenceGroup,
     setPendingDeleteSequenceGroup,
@@ -2746,6 +2747,7 @@ function HomePage() {
                 allFavorite={sequenceSelection.allFavorite}
                 bottomOffset={showAiTaskStatus ? 44 : 16}
                 cullEligibleCount={photoActions?.cullIds.length ?? 0}
+                gifCount={photoActions?.gifCount}
                 onAddToAlbum={() => {
                   setAddToAlbumIds(Array.from(selectedIds));
                   setAddToAlbumOpen(true);
@@ -3024,6 +3026,7 @@ function HomePage() {
                 ...ctxMenu,
                 imageCount: photoActions?.imageIds.length ?? 0,
                 videoCount: photoActions?.videoCount,
+                gifCount: photoActions?.gifCount,
               }
             : ctxMenu
         }
@@ -3082,7 +3085,8 @@ function HomePage() {
           photoIds: cullPhotoIds,
         }}
         deletePhotos={{
-          count: pendingDeleteIds.length,
+          ids: pendingDeleteIds,
+          items: deleteMedia,
           onCancel: () => {
             setDeleteConfirmOpen(false);
             setPendingDeleteIds([]);

@@ -39,7 +39,10 @@ import { Switch } from "@/components/ui/switch";
 import { useScrollPosition } from "@/contexts/ScrollPositionContext";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useModalFocusTrap } from "@/hooks/use-modal-focus-trap";
-import { usePhotoActionScope } from "@/hooks/use-photo-action-scope";
+import {
+  useDeleteMedia,
+  usePhotoActionScope,
+} from "@/hooks/use-photo-action-scope";
 import { usePhotoDeleteUndo } from "@/hooks/use-photo-delete-undo";
 import {
   getSequenceMemberIds,
@@ -760,7 +763,10 @@ function PersonDetailPage() {
     setConfirmDeleteIds(Array.from(selectedIds));
   }
 
-  const notifyDeleted = usePhotoDeleteUndo();
+  const deleteMedia = useDeleteMedia(
+    confirmDeleteIds.length ? confirmDeleteIds : pendingDeleteIds
+  );
+  const notifyDeleted = usePhotoDeleteUndo(deleteMedia);
 
   async function deleteWithUndo(ids: number[]) {
     const result = await photoOperationActions.deletePhotos({ ids });
@@ -1287,6 +1293,7 @@ function PersonDetailPage() {
               )
             }
             cullEligibleCount={photoActions?.cullIds.length ?? 0}
+            gifCount={photoActions?.gifCount}
             onAddToAlbum={() => {
               setAddToAlbumIds(Array.from(selectedIds));
               setAddToAlbumOpen(true);
@@ -1532,6 +1539,7 @@ function PersonDetailPage() {
           ...ctxMenu,
           imageCount: photoActions?.imageIds.length ?? 0,
           videoCount: photoActions?.videoCount,
+          gifCount: photoActions?.gifCount,
         }}
         onAddToAlbum={handleAddToAlbum}
         onBatchAddToAlbum={() => {
@@ -1695,25 +1703,17 @@ function PersonDetailPage() {
         title={t("confirmRemove")}
       />
 
-      <ConfirmDialog
-        confirmText={t("delete")}
-        description={t("confirmDeleteDescription", {
-          target:
-            confirmDeleteIds.length > 1
-              ? t("confirmDeleteTargetPhotos", {
-                  count: confirmDeleteIds.length,
-                })
-              : t("confirmDeleteTargetPhoto"),
-        })}
-        destructive
+      <ConfirmDeleteDialog
+        ids={confirmDeleteIds}
+        items={deleteMedia}
         onCancel={() => setConfirmDeleteIds([])}
         onConfirm={performDelete}
         open={confirmDeleteIds.length > 0}
-        title={t("confirmDeleteTitle")}
       />
 
       <ConfirmDeleteDialog
-        count={pendingDeleteIds.length}
+        ids={pendingDeleteIds}
+        items={deleteMedia}
         onCancel={() => {
           setDeleteConfirmOpen(false);
           setPendingDeleteIds([]);

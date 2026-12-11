@@ -3,19 +3,19 @@ import { useTranslation } from "react-i18next";
 import { photoOperationActions } from "@/actions/photo-operations";
 import type { PhotoActionScope } from "@/utils/media-capabilities";
 
-export function StaticOutputNotice({
-  ids,
-  scope,
-}: {
-  ids?: number[];
-  scope?: PhotoActionScope;
-}) {
-  const { t } = useTranslation();
+export function useOutputScope(ids?: number[], scope?: PhotoActionScope) {
   const [loaded, setLoaded] = useState<{
     ids: number[];
     scope: PhotoActionScope;
   }>();
-  const known = scope?.imageIds === ids ? scope : undefined;
+  const known =
+    scope?.imageIds === ids ||
+    (ids &&
+      scope &&
+      ids.length === scope.imageIds.length &&
+      ids.every((id, index) => scope.imageIds[index] === id))
+      ? scope
+      : undefined;
   useEffect(() => {
     if (known || !ids?.length) {
       return;
@@ -33,7 +33,18 @@ export function StaticOutputNotice({
       current = false;
     };
   }, [ids, known]);
-  const info = known ?? (ids === loaded?.ids ? loaded?.scope : undefined);
+  return known ?? (ids === loaded?.ids ? loaded?.scope : undefined);
+}
+
+export function StaticOutputNotice({
+  ids,
+  scope,
+}: {
+  ids?: number[];
+  scope?: PhotoActionScope;
+}) {
+  const { t } = useTranslation();
+  const info = useOutputScope(ids, scope);
   if (!(info && (info.animatedGifCount || info.unknownGifCount))) {
     return null;
   }

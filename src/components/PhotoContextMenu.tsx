@@ -23,7 +23,11 @@ import { Image } from "@/components/icons/image";
 import { Share2 } from "@/components/icons/share-2";
 import { Trash2 } from "@/components/icons/trash-2";
 
+import { isGifPath } from "@/utils/media-capabilities";
+import { imageSelection, mediaCount } from "@/utils/media-labels";
+
 interface MenuState {
+  gifCount?: number;
   imageCount?: number;
   isBatch: boolean;
   open: boolean;
@@ -264,13 +268,27 @@ export function PhotoContextMenu({
   const imageCount = menu.isBatch
     ? (menu.imageCount ?? menu.selectionCount - (menu.videoCount ?? 0))
     : Number(!menu.video);
+  const gifs = menu.isBatch
+    ? (menu.gifCount ?? 0)
+    : Number(!menu.video && isGifPath(menu.photoPath));
   let deleteLabel = t("deletePhoto");
   if (menu.sequenceMemberIds) {
     deleteLabel = t("sequenceDeleteWhole", {
       count: menu.sequenceMemberIds.length,
     });
   } else if (menu.isBatch) {
-    deleteLabel = `${t("deletePhoto")} (${menu.selectionCount})`;
+    deleteLabel = t("mediaText.deleteMany", {
+      target: mediaCount(t, {
+        total: menu.selectionCount,
+        videos: menu.videoCount ?? 0,
+        gifs,
+        unknown: menu.videoCount === undefined ? menu.selectionCount : 0,
+      }),
+    });
+  } else if (menu.video || gifs) {
+    deleteLabel = t(
+      menu.video ? "mediaText.deleteVideo" : "mediaText.deleteGif"
+    );
   }
 
   return createPortal(
@@ -506,10 +524,7 @@ export function PhotoContextMenu({
       )}
       {menu.isBatch && Boolean(menu.videoCount) && imageCount > 0 && (
         <p className="px-3 py-1.5 text-muted-foreground text-xs">
-          {t("video.photoSelection", {
-            count: imageCount,
-            videos: menu.videoCount,
-          })}
+          {imageSelection(t, imageCount, menu.videoCount ?? 0, gifs)}
         </p>
       )}
       {imageCount > 0 && (
@@ -536,8 +551,8 @@ export function PhotoContextMenu({
               <Download className="h-3.5 w-3.5 flex-shrink-0" />
               <span className="flex-1 text-left">
                 {menu.isBatch
-                  ? `${t("exportPhoto")} (${imageCount})`
-                  : t("exportPhoto")}
+                  ? `${t(gifs ? "export" : "exportPhoto")} (${imageCount})`
+                  : t(gifs ? "export" : "exportPhoto")}
               </span>
               <span className="ml-2 rounded-[3px] border border-border bg-secondary px-1 py-0.5 font-medium text-[10px] text-muted-foreground/60">
                 Ctrl+Shift+E

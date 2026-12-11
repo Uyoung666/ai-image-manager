@@ -19,7 +19,7 @@ const SIZES = [
   { width: 1280, height: 800 },
 ];
 const COLUMN_WIDTHS = [140, 220, 320];
-const EDIT_TAGS = /^Edit tags for 2 photos$/;
+const EDIT_TAGS = /^Edit tags for 2 items$/;
 const RENDERER_URL = /^(?:http|file):/;
 const TAG_MATCH = /Tag match/;
 const PHOTO_INSPECTOR = '.photo-detail-panel-shell [data-surface="inspector"]';

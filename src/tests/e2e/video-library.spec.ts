@@ -16,7 +16,7 @@ const VIDEO_COVER_URL = /\/video-cover\?/;
 const UPGRADED_COVER = /-cover\.webp/;
 const CLIP_FILENAME = /clip\.mp4$/;
 const CORRUPT_PATH = /corrupt\.mov$/;
-const NEXT_LABEL = /^下一张/;
+const NEXT_LABEL = /^下一个/;
 const THUMBNAILS_LABEL = /^显示\/隐藏缩略图/;
 const WINDOW_SIZES = [
   { width: 720, height: 480 },
@@ -40,15 +40,21 @@ async function expectInsideWindow(target: Locator) {
     .poll(() =>
       target.evaluate((element) => {
         const rect = element.getBoundingClientRect();
-        return (
+        const inside =
           rect.width > 0 &&
           rect.height > 0 &&
           rect.left >= 0 &&
           rect.top >= 0 &&
           rect.right <= innerWidth + 1 &&
           rect.bottom <= innerHeight + 1 &&
-          document.documentElement.scrollWidth <= innerWidth + 1
-        );
+          document.documentElement.scrollWidth <= innerWidth + 1;
+        return inside
+          ? true
+          : {
+              bounds: rect.toJSON(),
+              viewport: [innerWidth, innerHeight],
+              pageWidth: document.documentElement.scrollWidth,
+            };
       })
     )
     .toBe(true);
@@ -92,7 +98,16 @@ async function expectVideoDurationAndFavorite(
 
   for (const size of WINDOW_SIZES) {
     await resizeWindow(app, size);
-    await duration.scrollIntoViewIfNeeded();
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(size.width);
+    await expect
+      .poll(async () => {
+        await duration.scrollIntoViewIfNeeded();
+        return duration.evaluate((node) => {
+          const rect = node.getBoundingClientRect();
+          return rect.top >= 0 && rect.bottom <= innerHeight + 1;
+        });
+      })
+      .toBe(true);
     await expectInsideWindow(duration);
     await expect(duration).toHaveCSS("bottom", "8px");
     await expect(duration).toHaveCSS("right", "8px");
@@ -185,6 +200,13 @@ test("rescans an existing folder and plays video inside the unchanged mixed gall
     await expectLoadedCover(galleryCover);
     await expect(galleryCover).toHaveCSS("object-fit", "cover");
     await expectVideoDurationAndFavorite(app, clip);
+    await clip.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "删除视频" }).click();
+    const confirmation = page.getByRole("alertdialog");
+    await expect(confirmation).toContainText("这个视频");
+    await expectInsideWindow(confirmation);
+    await page.keyboard.press("Escape");
+    await expect(confirmation).toHaveCount(0);
     await clip.click();
     await expect(clip).toHaveAttribute("aria-selected", "true");
     const selection = page.locator('[data-selection-visible="true"]');
@@ -204,6 +226,10 @@ test("rescans an existing folder and plays video inside the unchanged mixed gall
     await expect(photoCard).toHaveAttribute("aria-selected", "true");
     await expect(clip).toHaveAttribute("aria-selected", "true");
     await expect(exportButton).toBeVisible();
+    await page.keyboard.press("Delete");
+    await expect(confirmation).toContainText("1 张照片、1 个视频");
+    await page.keyboard.press("Escape");
+    await expect(confirmation).toHaveCount(0);
     await page.keyboard.press("Control+Shift+E");
     const exportDialog = page.getByRole("dialog", { name: "导出 1 张照片" });
     await expect(exportDialog).toBeVisible();

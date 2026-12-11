@@ -24,6 +24,9 @@ export async function writeVideoImportSetting(enabled: boolean): Promise<void> {
   });
 }
 export const photoOperationActions = {
+  listDeletedPhotos: (
+    input: Parameters<typeof ipc.client.photos.listDeletedPhotos>[0]
+  ) => ipc.client.photos.listDeletedPhotos(input),
   async getActionScope(input: number[]) {
     const ids = [...new Set(input)];
     const result = emptyActionScope();

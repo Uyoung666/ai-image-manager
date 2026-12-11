@@ -57,6 +57,7 @@ import {
   classifyMedia,
   requiresStaticFrameWarning,
 } from "@/utils/media-capabilities";
+import { navigationLabel } from "@/utils/media-labels";
 
 interface QuickPreviewPhoto extends LibraryPhotoStatus {
   animationFrameCount?: number | null;
@@ -329,7 +330,7 @@ export function QuickPreview({
           <div className="mt-2 flex max-w-full flex-wrap items-center justify-center gap-2">
             <PreviewControl
               disabled={index === 0}
-              label={t("previousPhoto")}
+              label={navigationLabel(t, photo, "previous")}
               onClick={() => onNavigate(-1)}
             >
               <ArrowLeft className="h-4 w-4" />
@@ -346,7 +347,7 @@ export function QuickPreview({
               disabled={
                 index !== undefined && total !== undefined && index >= total - 1
               }
-              label={t("nextPhoto")}
+              label={navigationLabel(t, photo, "next")}
               onClick={() => onNavigate(1)}
             >
               <ArrowRight className="h-4 w-4" />

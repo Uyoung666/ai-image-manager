@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { photoOperationActions } from "@/actions/photo-operations";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DuplicateCleanupBatches } from "@/components/duplicate-cleanup-batches";
 import { FilterDropdown } from "@/components/filter-dropdown";
@@ -40,7 +41,9 @@ import { usePhotoSelection } from "@/hooks/usePhotoSelection";
 import { useRouteScrollRestoration } from "@/hooks/useRouteScrollRestoration";
 import { ipc } from "@/ipc/manager";
 import { queryClient } from "@/providers/QueryProvider";
+import type { MediaType } from "@/types/media";
 import { toLocalMediaUrl } from "@/utils/local-media-url";
+import { countMedia, deleteTarget, mediaCount } from "@/utils/media-labels";
 
 interface DeletedPhoto {
   deletedAt: number | null;
@@ -48,8 +51,10 @@ interface DeletedPhoto {
   fileSize: number | null;
   folderId: number | null;
   folderName: string | null;
+  format: string | null;
   height: number | null;
   id: number;
+  mediaType: MediaType;
   path: string;
   thumbnailPath: string | null;
   width: number | null;
@@ -168,7 +173,7 @@ function TrashPage() {
         setLoadError(false);
       }
       try {
-        const result = (await ipc.client.photos.listDeletedPhotos({
+        const result = (await photoOperationActions.listDeletedPhotos({
           cursor,
           limit: 100,
           order,
@@ -335,7 +340,13 @@ function TrashPage() {
       })) as TrashOperationResult;
       if (result.succeededIds.length > 0) {
         toast.success(
-          t("restoredPhotosCount", { count: result.succeededIds.length })
+          t("mediaText.restored", {
+            target: mediaCount(
+              t,
+              countMedia(photos, result.succeededIds),
+              true
+            ),
+          })
         );
       }
       if ((result.restoredWithoutFolderIds?.length ?? 0) > 0) {
@@ -377,7 +388,13 @@ function TrashPage() {
       })) as TrashOperationResult;
       if (result.succeededIds.length > 0) {
         toast.success(
-          t("movedToSystemTrashCount", { count: result.succeededIds.length })
+          t("mediaText.moved", {
+            target: mediaCount(
+              t,
+              countMedia(photos, result.succeededIds),
+              true
+            ),
+          })
         );
       }
       if (result.failed.length > 0) {
@@ -407,7 +424,13 @@ function TrashPage() {
         (await ipc.client.photos.emptyTrash()) as TrashOperationResult;
       if (result.succeededIds.length > 0) {
         toast.success(
-          t("movedToSystemTrashCount", { count: result.succeededIds.length })
+          t("mediaText.moved", {
+            target: mediaCount(
+              t,
+              countMedia(photos, result.succeededIds),
+              true
+            ),
+          })
         );
       }
       if (result.failed.length > 0) {
@@ -668,7 +691,13 @@ function TrashPage() {
       })) as TrashOperationResult;
       if (result.succeededIds.length > 0) {
         toast.success(
-          t("restoredPhotosCount", { count: result.succeededIds.length })
+          t("mediaText.restored", {
+            target: mediaCount(
+              t,
+              countMedia(photos, result.succeededIds),
+              true
+            ),
+          })
         );
       }
       if ((result.restoredWithoutFolderIds?.length ?? 0) > 0) {
@@ -757,7 +786,15 @@ function TrashPage() {
         ids: [photoId],
       })) as TrashOperationResult;
       if (result.succeededIds.length > 0) {
-        toast.success(t("restoredPhotosCount", { count: 1 }));
+        toast.success(
+          t("mediaText.restored", {
+            target: mediaCount(
+              t,
+              countMedia(photos, result.succeededIds),
+              true
+            ),
+          })
+        );
       }
       if (result.failed.length > 0) {
         toast.warning(
@@ -1492,9 +1529,12 @@ function TrashPage() {
 
       <ConfirmDialog
         confirmText={t("moveToSystemTrash")}
-        description={t("confirmPermanentDeleteDescription", {
-          count: selectedIds.size,
-        })}
+        description={
+          confirmPermanent &&
+          t("mediaText.moveDescription", {
+            target: deleteTarget(t, countMedia(photos, selectedIds)),
+          })
+        }
         destructive
         disabled={deleting}
         onCancel={() => setConfirmPermanent(false)}
@@ -1504,9 +1544,21 @@ function TrashPage() {
       />
       <ConfirmDialog
         confirmText={t("moveAllToSystemTrash")}
-        description={t("confirmPermanentDeleteDescription", {
-          count: trashTotalCount,
-        })}
+        description={
+          confirmEmpty &&
+          t("mediaText.moveDescription", {
+            target:
+              trashTotalCount === photos.length
+                ? deleteTarget(
+                    t,
+                    countMedia(
+                      photos,
+                      photos.map((item) => item.id)
+                    )
+                  )
+                : t("mediaText.items", { count: trashTotalCount }),
+          })
+        }
         destructive
         disabled={deleting}
         onCancel={() => setConfirmEmpty(false)}

@@ -38,7 +38,8 @@ describe("ConfirmDialog responsive layout", () => {
   it("explains app trash semantics before deleting photos", () => {
     render(
       <ConfirmDeleteDialog
-        count={2}
+        ids={[1, 2]}
+        items={[{ id: 1 }, { id: 2 }]}
         onCancel={vi.fn()}
         onConfirm={vi.fn()}
         open

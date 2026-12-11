@@ -924,6 +924,8 @@ export const listDeletedPhotos = os
         width: photos.width,
         height: photos.height,
         thumbnailPath: photos.thumbnailPath,
+        format: photos.format,
+        mediaType: photos.mediaType,
         deletedAt: photos.deletedAt,
         folderId: photos.folderId,
         folderName: folders.displayName,

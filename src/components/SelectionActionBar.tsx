@@ -28,12 +28,15 @@ import {
 } from "@/components/ui/tooltip";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 
+import { imageSelection } from "@/utils/media-labels";
+
 type ActionHandler = () => void | Promise<void>;
 
 interface SelectionActionBarProps {
   allFavorite?: boolean;
   bottomOffset?: number | string;
   cullEligibleCount?: number;
+  gifCount?: number;
   onAddToAlbum?: ActionHandler;
   onClearSelection: ActionHandler;
   onConvert?: ActionHandler;
@@ -72,6 +75,7 @@ export function SelectionActionBar({
   selectionTotal,
   selectionScopeLabel,
   skippedVideoCount = 0,
+  gifCount,
 }: SelectionActionBarProps) {
   const { t } = useTranslation();
   const reduceMotion = useReducedMotion();
@@ -250,10 +254,12 @@ export function SelectionActionBar({
             onClick={() => {
               if (skippedVideoCount > 0) {
                 toast.info(
-                  t("video.photoSelection", {
-                    count: selectedIds.length,
-                    videos: skippedVideoCount,
-                  })
+                  imageSelection(
+                    t,
+                    selectedIds.length,
+                    skippedVideoCount,
+                    gifCount
+                  )
                 );
               }
               setTagEditorIds([...selectedIds]);

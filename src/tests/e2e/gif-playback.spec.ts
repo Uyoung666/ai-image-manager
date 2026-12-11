@@ -310,10 +310,13 @@ test("GIF search, gallery and lightbox previews fit the window size matrix", asy
     await expect(
       page.getByRole("menuitem", { name: "复制静态画面" })
     ).toBeVisible();
+    await page.getByRole("menuitem", { name: "删除 GIF" }).click();
+    await expect(page.getByRole("alertdialog")).toContainText("这个 GIF");
     await page.keyboard.press("Escape");
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
     await expect(cards.nth(0)).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Control+Shift+E");
-    const output = page.getByRole("dialog", { name: "导出 1 张照片" });
+    const output = page.getByRole("dialog", { name: "导出 1 个 GIF" });
     const notice = output.getByText("其中 1 张动态 GIF 将生成静态画面", {
       exact: false,
     });
@@ -324,12 +327,13 @@ test("GIF search, gallery and lightbox previews fit the window size matrix", asy
     await output.getByRole("button", { name: "原图", exact: true }).click();
     await expect(notice).toHaveCount(0);
     await page.keyboard.press("Escape");
-    await expect(output).toHaveCount(0);
+    await expect(page.locator('[data-overlay-kind="dialog"]')).toHaveCount(0);
     await page.keyboard.press("Control+Shift+C");
     const convert = page.getByRole("dialog", {
-      name: "格式转换 (1 张)",
+      name: "格式转换 (1 项)",
       exact: true,
     });
+    await expect(convert).toBeVisible();
     await expect(
       convert.getByText("其中 1 张动态 GIF 将生成静态画面", { exact: false })
     ).toBeVisible();

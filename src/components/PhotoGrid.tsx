@@ -2293,7 +2293,7 @@ export const PhotoGrid = memo(
               data-surface={glassToolbar ? "toolbar" : undefined}
             >
               <span className="truncate text-[12px] text-muted-foreground">
-                {t("photosCount", {
+                {t("mediaText.items", {
                   count: sequenceError ? 0 : displayPhotos.length,
                 })}
               </span>
@@ -2390,7 +2390,7 @@ export const PhotoGrid = memo(
             ref={toolbarRef}
           >
             <span className="truncate text-[12px] text-muted-foreground">
-              {t("photosCount", {
+              {t("mediaText.items", {
                 count: displayPhotos.length.toLocaleString(),
               })}
               {selectedIds.size > 0 &&

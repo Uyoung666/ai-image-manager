@@ -30,7 +30,8 @@ import { PHOTO_ACTION_IMAGE_REQUIRED } from "@/types/media";
 import { DEFAULT_DELIVERY_DISCLOSURE } from "@/types/photo-delivery";
 import { getDateLocale } from "@/utils/date-locale";
 import type { PhotoActionScope } from "@/utils/media-capabilities";
-import { StaticOutputNotice } from "./StaticOutputNotice";
+import { mediaCount } from "@/utils/media-labels";
+import { StaticOutputNotice, useOutputScope } from "./StaticOutputNotice";
 
 interface ExportDialogProps {
   onClose: () => void;
@@ -46,6 +47,7 @@ export function ExportDialog({
   scope,
 }: ExportDialogProps) {
   const { t, i18n } = useTranslation();
+  const output = useOutputScope(open ? photoIds : undefined, scope);
   const [format, setFormat] = useState<"original" | "compressed">("original");
   const [quality, setQuality] = useState(85);
   const [maxWidth, setMaxWidth] = useState(1920);
@@ -193,14 +195,28 @@ export function ExportDialog({
       >
         <DialogHeader>
           <DialogTitle>
-            {t("exportPhotosTitle", { count: photoIds.length })}
+            {t("mediaText.exportTarget", {
+              target: mediaCount(
+                t,
+                {
+                  total: photoIds.length,
+                  gifs: output?.gifCount ?? 0,
+                  videos: 0,
+                  unknown:
+                    output?.imageIds.length === photoIds.length
+                      ? 0
+                      : photoIds.length,
+                },
+                true
+              ),
+            })}
           </DialogTitle>
           <DialogDescription className="sr-only">
             {t("exportGalleryTitle")}
           </DialogDescription>
         </DialogHeader>
         {format === "compressed" && (
-          <StaticOutputNotice ids={photoIds} scope={scope} />
+          <StaticOutputNotice ids={output?.imageIds} scope={output} />
         )}
 
         <div>

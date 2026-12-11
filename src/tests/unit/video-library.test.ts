@@ -84,6 +84,34 @@ afterEach(async () => {
   await runtime.cleanup();
 });
 
+it("keeps the original media type and format in recently deleted search results", async () => {
+  const { listDeletedPhotos } = await import("@/ipc/photos/handlers/mutations");
+  const deletedAt = Date.now();
+  db.insert(photos)
+    .values([
+      {
+        filename: "clip.mp4",
+        path: source,
+        mediaType: "video",
+        format: "mp4",
+        deletedAt,
+      },
+      { filename: "clip.gif", path: `${source}.gif`, format: "gif", deletedAt },
+      { filename: "clip.jpg", path: `${source}.jpg`, format: "jpg" },
+    ])
+    .run();
+  const result = await call(listDeletedPhotos, {
+    query: "clip",
+    sort: "name",
+    order: "asc",
+  });
+  expect(result.items).toMatchObject([
+    { mediaType: "image", format: "gif" },
+    { mediaType: "video", format: "mp4" },
+  ]);
+  await expect(call(listDeletedPhotos, { limit: 201 })).rejects.toThrow();
+});
+
 it("keeps videos out of photo actions, and excludes unknown GIFs from photography actions", async () => {
   const [video, gif, photo, trashed] = db
     .insert(photos)
