@@ -34,9 +34,12 @@ function flushLibraryChange(): void {
 /** Coalesce committed catalogue changes without refetching inactive pages. */
 export function notifyLibraryChange(
   photoId: number | null,
-  event: Change
+  event: Change,
+  requestIndex = true
 ): void {
-  const index = event === "update" || (event === "add" && photoId !== null);
+  const index =
+    requestIndex &&
+    (event === "update" || (event === "add" && photoId !== null));
   pending = pending
     ? { photoId: null, type: "update", index: pending.index || index }
     : { photoId, type: event, index };

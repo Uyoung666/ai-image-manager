@@ -681,6 +681,7 @@ export function startLibraryHashBackfill(isBusy: () => boolean): void {
       .from(photos)
       .where(
         and(
+          eq(photos.mediaType, "image"),
           gt(photos.id, cursor),
           eq(photos.sourceStatus, "available"),
           isNull(photos.deletedAt),

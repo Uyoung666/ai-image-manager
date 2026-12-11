@@ -42,7 +42,18 @@ interface Cursor {
   value: string | number | null;
   version: 1;
 }
+export const mediaCatalogColumns = {
+  mediaType: photos.mediaType,
+  durationMs: photos.durationMs,
+  format: photos.format,
+  videoCodec: photos.videoCodec,
+  audioCodec: photos.audioCodec,
+  frameRate: photos.frameRate,
+  videoBitrate: photos.videoBitrate,
+};
+
 const columns = {
+  ...mediaCatalogColumns,
   ...libraryStatusColumns,
   id: photos.id,
   path: photos.path,
@@ -378,7 +389,13 @@ export function getGalleryThumbnailSources(ids: number[]) {
       contentRevision: photos.contentRevision,
     })
     .from(photos)
-    .where(and(inArray(photos.id, ids), isNull(photos.deletedAt)))
+    .where(
+      and(
+        inArray(photos.id, ids),
+        eq(photos.mediaType, "image"),
+        isNull(photos.deletedAt)
+      )
+    )
     .all();
 }
 

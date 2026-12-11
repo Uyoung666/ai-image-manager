@@ -5,7 +5,7 @@ import path from "node:path";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import sharp from "sharp";
 import { getDatabase } from "@/db";
-import { photos } from "@/db/schema";
+import { folders, photos } from "@/db/schema";
 import { needsNativePlayback } from "@/services/browser-image-animation";
 import {
   applyExifOrientation,
@@ -25,6 +25,7 @@ import {
   isManagedThumbnailPath,
   removeCorruptThumbnail,
 } from "@/services/thumbnailer";
+import { VIDEO_MIME_TYPES } from "@/types/media";
 import { getDataPath } from "@/utils/data-path";
 import { getFolderPaths } from "@/utils/folder-paths";
 import {
@@ -37,6 +38,8 @@ import { recordGalleryMediaStat } from "@/utils/gallery-perf";
 import { createLogger } from "@/utils/logger";
 import { resolveSafePath as resolveSecurePath } from "@/utils/path-security";
 import { decodeHeifDisplay } from "./heif-input";
+import { readVideoCover, videoCoverPath } from "./video-cover-cache";
+import { parseVideoRange } from "./video-range";
 
 const log = createLogger("http-server");
 const PROJECT_MEDIA_ID_PATTERN =
@@ -53,8 +56,11 @@ const authToken = randomBytes(32).toString("hex");
 let lastUsedPort: number | null = null;
 const mediaStreams = new Map<fs.ReadStream, Promise<void>>();
 
-function openMediaStream(filePath: string): fs.ReadStream {
-  const stream = fs.createReadStream(filePath);
+function openMediaStream(
+  filePath: string,
+  range?: { start: number; end: number }
+): fs.ReadStream {
+  const stream = fs.createReadStream(filePath, range);
   const closed = new Promise<void>((resolve) => {
     stream.once("close", () => {
       mediaStreams.delete(stream);
@@ -1033,7 +1039,10 @@ export async function loadPhotoThumbnail(
     return { status: 400 } as const;
   }
   const photo = readPhotoThumbnail(id);
-  if (!photo) {
+  if (
+    !photo ||
+    Object.hasOwn(VIDEO_MIME_TYPES, path.extname(photo.path).toLowerCase())
+  ) {
     return { status: 404 } as const;
   }
   if (
@@ -1154,6 +1163,150 @@ function serveBrowseOriginal(
   );
 }
 
+export function resolveLibraryVideo(id: number): string | null {
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    return null;
+  }
+  const video = getDatabase()
+    .select({ path: photos.path, explicitOnly: folders.explicitOnly })
+    .from(photos)
+    .leftJoin(folders, eq(folders.id, photos.folderId))
+    .where(
+      and(
+        eq(photos.id, id),
+        eq(photos.mediaType, "video"),
+        isNull(photos.deletedAt)
+      )
+    )
+    .get();
+  if (
+    !(
+      video &&
+      Object.hasOwn(VIDEO_MIME_TYPES, path.extname(video.path).toLowerCase())
+    )
+  ) {
+    return null;
+  }
+  const safe =
+    resolveSecurePath(video.path, getFolderPaths()) ??
+    (video.explicitOnly ? resolveExplicitVideoPath(video.path) : null);
+  return safe &&
+    Object.hasOwn(VIDEO_MIME_TYPES, path.extname(safe).toLowerCase())
+    ? safe
+    : null;
+}
+
+function resolveExplicitVideoPath(original: string): string | null {
+  try {
+    const resolved = fs.realpathSync.native(original);
+    const expected = path.resolve(original);
+    const samePath =
+      process.platform === "win32"
+        ? resolved.toLowerCase() === expected.toLowerCase()
+        : resolved === expected;
+    return samePath ? resolved : null;
+  } catch {
+    return null;
+  }
+}
+
+async function handleVideoStream(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  params: URLSearchParams
+): Promise<void> {
+  const original = resolveLibraryVideo(Number(params.get("id")));
+  const stat = original
+    ? await fs.promises.stat(original).catch(() => null)
+    : null;
+  if (res.destroyed) {
+    return;
+  }
+  if (!(original && stat?.isFile())) {
+    res.writeHead(404).end();
+    return;
+  }
+  const range = req.headers.range
+    ? parseVideoRange(req.headers.range, stat.size)
+    : null;
+  if (req.headers.range && !range) {
+    res.writeHead(416, { "content-range": `bytes */${stat.size}` }).end();
+    return;
+  }
+  const headers: http.OutgoingHttpHeaders = {
+    "accept-ranges": "bytes",
+    "cache-control": "private, no-store",
+    "content-type": VIDEO_MIME_TYPES[path.extname(original).toLowerCase()],
+    "content-length": range ? range.end - range.start + 1 : stat.size,
+    "x-content-type-options": "nosniff",
+  };
+  if (range) {
+    headers["content-range"] = `bytes ${range.start}-${range.end}/${stat.size}`;
+  }
+  if (req.method === "HEAD" || stat.size === 0) {
+    res.writeHead(range ? 206 : 200, headers).end();
+    return;
+  }
+  const file = openMediaStream(original, range ?? undefined);
+  res.once("close", () => file.destroy());
+  file.once("error", () => {
+    if (res.headersSent) {
+      res.destroy();
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  file.once("open", () => {
+    if (!res.destroyed) {
+      res.writeHead(range ? 206 : 200, headers);
+      file.pipe(res);
+    }
+  });
+}
+
+async function handleVideoCover(res: http.ServerResponse, id: number) {
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    safeEndError(res, 400, "Invalid video ID");
+    return;
+  }
+  const db = getDatabase();
+  const photo = db
+    .select({
+      thumbnailPath: photos.thumbnailPath,
+      fileRevision: photos.fileRevision,
+    })
+    .from(photos)
+    .where(
+      and(
+        eq(photos.id, id),
+        eq(photos.mediaType, "video"),
+        isNull(photos.deletedAt)
+      )
+    )
+    .get();
+  const stored = photo?.thumbnailPath;
+  if (!stored) {
+    safeEndError(res, 404, "Video cover unavailable");
+    return;
+  }
+  // Resolve under the current data directory so a moved cache stays readable.
+  const name = path.basename(stored);
+  const file =
+    name === `${id}.webp` || name === `${id}-cover.webp`
+      ? videoCoverPath(id, name === `${id}.webp`)
+      : null;
+  const cover = await readVideoCover(file);
+  if (!cover) {
+    safeEndError(res, 404, "Video cover unavailable");
+    const { repairVideoCover } = await import("./video-catalog");
+    if (db === getDatabase()) {
+      await repairVideoCover(id, stored, photo.fileRevision);
+    }
+    return;
+  }
+  serveStaticFile(cover.file, res, "image/webp", false, cover.stats);
+}
+
 function handleRequest(
   req: http.IncomingMessage,
   res: http.ServerResponse
@@ -1186,6 +1339,34 @@ function handleRequest(
     return;
   }
 
+  if (
+    pathname === "/video-stream" &&
+    (req.method === "GET" || req.method === "HEAD")
+  ) {
+    setCorsHeaders(res, req.headers.origin);
+    handleVideoStream(req, res, searchParams).catch(() =>
+      safeEndError(res, 500, "Video unavailable")
+    );
+    return;
+  }
+  if (pathname === "/video-cover" && req.method === "GET") {
+    setCorsHeaders(res, req.headers.origin);
+    res.setHeader("cache-control", "private, no-store");
+    handleVideoCover(res, Number(searchParams.get("id"))).catch(() =>
+      safeEndError(res, 500, "Video cover unavailable")
+    );
+    return;
+  }
+  if (pathname === "/video-preview" && req.method === "GET") {
+    res
+      .writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "content-security-policy": "default-src 'none'; media-src 'self'",
+      })
+      .end("<!doctype html><title>Video preview</title>");
+    return;
+  }
   if (req.method !== "GET") {
     setCorsHeaders(res, req.headers.origin);
     res.writeHead(405);
@@ -1219,6 +1400,10 @@ function handleRequest(
     return;
   }
 
+  if (Object.hasOwn(VIDEO_MIME_TYPES, path.extname(filePath).toLowerCase())) {
+    res.writeHead(404).end();
+    return;
+  }
   const safePath = resolveSafePath(
     filePath,
     pathname === "/image" || pathname === "/preview"

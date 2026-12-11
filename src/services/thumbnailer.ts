@@ -297,6 +297,7 @@ function reconcileThumbnailCachePaths(): void {
         duelPreviewPath: photos.duelPreviewPath,
       })
       .from(photos)
+      .where(eq(photos.mediaType, "image"))
       .all();
 
     let updated = 0;

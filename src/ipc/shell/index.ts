@@ -3,6 +3,7 @@ import {
   openFileDialog,
   openFolderDialog,
   openInExplorer,
+  openLibraryVideo,
   saveFileDialog,
   startFileDrag,
 } from "./handlers";
@@ -12,6 +13,7 @@ export const shell = {
   openFileDialog,
   openFolderDialog,
   openInExplorer,
+  openLibraryVideo,
   saveFileDialog,
   startFileDrag,
 };

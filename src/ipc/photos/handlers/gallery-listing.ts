@@ -1,5 +1,8 @@
 import { os } from "@orpc/server";
+import { and, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
+import { getDatabase } from "@/db";
+import { photos } from "@/db/schema";
 import {
   getGalleryLayoutPrefix,
   getGalleryPhotosByIds,
@@ -8,6 +11,7 @@ import {
 } from "@/services/gallery-listing";
 import { describeGalleryThumbnails } from "@/services/thumbnail-identity";
 import { getGalleryThumbnailHint } from "@/services/thumbnailer";
+import { isCullPhoto } from "@/utils/cull-photo-format";
 import { BatchPhotoIdsSchema, ListSchema } from "./shared";
 
 const schema = ListSchema.omit({ offset: true }).extend({
@@ -59,6 +63,36 @@ export const getPhotoLayoutPrefix = os
 export const getPhotosByIds = os
   .input(BatchPhotoIdsSchema)
   .handler(({ input }) => getGalleryPhotosByIds(input.ids));
+
+export const getPhotoActionScope = os
+  .input(BatchPhotoIdsSchema)
+  .handler(({ input }) => {
+    const rows = getDatabase()
+      .select({
+        id: photos.id,
+        mediaType: photos.mediaType,
+        filename: photos.filename,
+      })
+      .from(photos)
+      .where(and(inArray(photos.id, input.ids), isNull(photos.deletedAt)))
+      .all();
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const imageIds: number[] = [];
+    const cullIds: number[] = [];
+    let videoCount = 0;
+    for (const id of new Set(input.ids)) {
+      const row = byId.get(id);
+      if (row?.mediaType === "video") {
+        videoCount++;
+      } else if (row?.mediaType === "image") {
+        imageIds.push(id);
+        if (isCullPhoto(row.filename)) {
+          cullIds.push(id);
+        }
+      }
+    }
+    return { imageIds, cullIds, videoCount };
+  });
 
 export const getPhotoThumbnailVersions = os
   .input(

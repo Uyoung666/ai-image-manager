@@ -3,6 +3,8 @@ import type {
   LibrarySourceStatus,
 } from "./library-reliability";
 
+import type { MediaType, VideoMetadata } from "./media";
+
 export const MAX_PHOTO_IDS_PER_REQUEST = 1000;
 
 export const SEARCH_RESULT_SOURCES = ["tag", "semantic", "other"] as const;
@@ -41,17 +43,19 @@ export interface GifMetadata {
   animationLoopCount?: number | null;
 }
 
-export interface Photo extends LibraryPhotoStatus, GifMetadata {
+export interface Photo extends LibraryPhotoStatus, GifMetadata, VideoMetadata {
   dominantColors?: string | null;
   fileDate?: number | null;
   filename: string;
   fileSize: number;
+  format?: string | null;
   height: number;
   id: number;
   isFavorite?: boolean;
   isIndexed: boolean;
   /** Search-result display metadata. Ranking scores stay internal to search. */
   match?: SearchMatch;
+  mediaType?: MediaType;
   path: string;
   score?: number;
   thumbnailPath: string | null;

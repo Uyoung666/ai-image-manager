@@ -11,7 +11,7 @@ import {
 } from "@/types/photo-metadata";
 
 interface ContentCredentialSectionProps {
-  photo: { format?: string; id: number; path: string };
+  photo: { format?: string | null; id: number; path: string };
   provenance?: PhotoProvenance;
 }
 

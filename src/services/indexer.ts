@@ -8,6 +8,7 @@ import PQueue from "p-queue";
 import sharp from "sharp";
 import { getDatabase } from "@/db";
 import { exifData, folders, photos } from "@/db/schema";
+import { VIDEO_MIME_TYPES } from "@/types/media";
 import { invalidateFoldersCache } from "@/utils/folder-paths";
 import { importPathKey } from "@/utils/import-path";
 import { containsLibraryPath } from "@/utils/library-roots";
@@ -67,6 +68,14 @@ import {
   generateThumbnail,
   getThumbnailSize,
 } from "./thumbnailer";
+import {
+  isVideoFile,
+  reattachMovedVideo,
+  scheduleVideoPreviews,
+  videoFileId,
+  videoFileInfo,
+  videoImportEnabled,
+} from "./video-catalog";
 
 const log = createLogger("indexer");
 const FOCAL_RANGE_RE = /^\d+(?:\.\d+)?\s*-\s*\d+(?:\.\d+)?$/;
@@ -398,7 +407,7 @@ export function isIndexing(): boolean {
 }
 
 export function getSupportedExtensions(): string[] {
-  return Array.from(SUPPORTED_EXTENSIONS);
+  return [...SUPPORTED_EXTENSIONS, ...Object.keys(VIDEO_MIME_TYPES)];
 }
 
 function getFolderDepth(folderPath: string): number {
@@ -411,7 +420,9 @@ function isSkippedDirectory(directory: string): boolean {
 
 function shouldIndex(filePath: string): boolean {
   const ext = path.extname(filePath).toLowerCase();
-  if (!SUPPORTED_EXTENSIONS.has(ext)) {
+  if (
+    !(SUPPORTED_EXTENSIONS.has(ext) || Object.hasOwn(VIDEO_MIME_TYPES, ext))
+  ) {
     return false;
   }
 
@@ -422,6 +433,10 @@ function shouldIndex(filePath: string): boolean {
   }
 
   return true;
+}
+
+function shouldIndexPicture(filePath: string): boolean {
+  return !isVideoFile(filePath) && shouldIndex(filePath);
 }
 
 // --- pHash (Perceptual Hash) — DCT-based ---
@@ -546,6 +561,7 @@ interface PhotoRecord {
   hasAlpha: boolean;
   height: number;
   isIndexed: boolean;
+  mediaType?: "video";
   path: string;
   phash: string | null;
   sourceAvailableAt: number;
@@ -556,6 +572,7 @@ interface PhotoRecord {
   sourceStatus: "available";
   thumbnailPath: string | null;
   thumbnailSize: string;
+  videoFileId?: string | null;
   width: number;
 }
 
@@ -695,17 +712,52 @@ function queuePrimaryColorVectorUpsert(
   }
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Photo preparation combines metadata, thumbnail, RAW preview, EXIF, and color extraction for one indexed file.
+function prepareVideoRecord(
+  filePath: string,
+  folderId: number | null,
+  stat: fs.Stats
+): PhotoRecord {
+  return {
+    ...videoFileInfo(stat),
+    mediaType: "video",
+    videoFileId: videoFileId(filePath),
+    folderId,
+    path: filePath,
+    filename: path.basename(filePath),
+    format: path.extname(filePath).slice(1).toLowerCase(),
+    fileDate: Math.floor(Math.min(stat.birthtimeMs, stat.mtimeMs)),
+    sourceStatus: "available",
+    sourceAvailableAt: Date.now(),
+    sourceCheckedAt: Date.now(),
+    isIndexed: true,
+    thumbnailPath: null,
+    thumbnailSize: "",
+    duelPreviewPath: null,
+    dominantColors: null,
+    colorBucket: null,
+    phash: null,
+    width: 0,
+    height: 0,
+    hasAlpha: false,
+    colorSpace: "",
+  };
+}
+
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Photo preparation includes multiple format-specific paths.
 export async function preparePhotoRecord(
   filePath: string,
   folderId: number | null,
-  options: { repairPreview?: boolean } = {}
+  options: { repairPreview?: boolean; allowVideo?: boolean } = {}
 ): Promise<{
   photoRecord: PhotoRecord;
   exifRecord: ExifRecord | null;
   stat: fs.Stats;
   phash: string | null;
 } | null> {
+  const isVideo = isVideoFile(filePath);
+  if (isVideo && !(options.allowVideo && videoImportEnabled())) {
+    return null;
+  }
   let stat: fs.Stats;
   try {
     stat = await fs.promises.stat(filePath);
@@ -714,6 +766,16 @@ export async function preparePhotoRecord(
     return null;
   }
 
+  if (isVideo) {
+    return stat.isFile()
+      ? {
+          photoRecord: prepareVideoRecord(filePath, folderId, stat),
+          exifRecord: null,
+          phash: null,
+          stat,
+        }
+      : null;
+  }
   const meta = await readBasicMeta(filePath);
   if (!meta) {
     log.warn({ filePath }, "Skipped unreadable file (sharp metadata failed)");
@@ -987,12 +1049,23 @@ async function indexSingleFile(
     return existing.id;
   }
 
-  const prepared = await preparePhotoRecord(filePath, folderId);
+  const prepared = await preparePhotoRecord(filePath, folderId, {
+    allowVideo: true,
+  });
   if (!(prepared && isCurrent())) {
     return null;
   }
 
   const { photoRecord, exifRecord, stat, phash } = prepared;
+  if (photoRecord.mediaType === "video") {
+    const moved = await reattachMovedVideo(db, photoRecord, isCurrent);
+    if (moved !== null) {
+      return moved;
+    }
+    if (!isCurrent()) {
+      return null;
+    }
+  }
 
   // A scan or another overlapping watcher may have inserted this path while
   // metadata/thumbnail preparation yielded. Reuse its row instead of racing it.
@@ -1016,6 +1089,10 @@ async function indexSingleFile(
     return null;
   }
   const photoId = result.insertedId;
+  if (photoRecord.mediaType === "video") {
+    scheduleVideoPreviews();
+    return photoId;
+  }
   requestLibraryHashBackfill();
 
   // Incremental duplicate detection
@@ -1153,6 +1230,24 @@ export async function scanFolder(
     if (folder) {
       resolvedPath = folder.path;
     }
+    const discoverVideos =
+      videoImportEnabled() &&
+      (!options?.background || folder?.videoScanned === true);
+    const trackedVideos = discoverVideos
+      ? undefined
+      : new Set(
+          db
+            .select({ path: photos.path })
+            .from(photos)
+            .where(
+              and(
+                eq(photos.mediaType, "video"),
+                libraryPathCondition(photos.path, resolvedPath)
+              )
+            )
+            .all()
+            .map((row) => importPathKey(row.path))
+        );
     const checkedAt = Date.now();
     const root = await inspectLibraryRoot(resolvedPath);
     if (root.status !== "available") {
@@ -1247,7 +1342,13 @@ export async function scanFolder(
           !SKIP_PATTERNS.some((pattern) => pattern.test(fullPath))
         ) {
           await walk(fullPath);
-        } else if (entry.isFile() && shouldIndex(fullPath)) {
+        } else if (
+          entry.isFile() &&
+          shouldIndex(fullPath) &&
+          (!isVideoFile(fullPath) ||
+            discoverVideos ||
+            trackedVideos?.has(importPathKey(fullPath)))
+        ) {
           files.push(fullPath);
         }
       }
@@ -1262,7 +1363,7 @@ export async function scanFolder(
         ? undefined
         : await reconcileMovedLibraryFolders(db, files, {
             current,
-            include: shouldIndex,
+            include: shouldIndexPicture,
             skipDirectory: isSkippedDirectory,
             scanRoot: resolvedPath,
           });
@@ -1380,12 +1481,17 @@ export async function scanFolder(
     let missing = 0;
     let offline = 0;
     let inaccessible = 0;
-    const movePlan = await planLibraryMoves(db, eligibleFiles, current, {
-      include: shouldIndex,
-      skipDirectory: (directory) =>
-        SKIP_PATTERNS.some((pattern) => pattern.test(directory)),
-      scan: { folderPath: resolvedPath, complete: !incomplete },
-    });
+    const movePlan = await planLibraryMoves(
+      db,
+      eligibleFiles.filter(shouldIndexPicture),
+      current,
+      {
+        include: shouldIndexPicture,
+        skipDirectory: (directory) =>
+          SKIP_PATTERNS.some((pattern) => pattern.test(directory)),
+        scan: { folderPath: resolvedPath, complete: !incomplete },
+      }
+    );
     for (const key of directoryMoves?.blocked ?? []) {
       movePlan.unresolved.add(key);
     }
@@ -1566,12 +1672,26 @@ export async function scanFolder(
                 return null;
               }
             }
-            const prepared = await preparePhotoRecord(file, fileFolderId);
+            const prepared = await preparePhotoRecord(file, fileFolderId, {
+              allowVideo: discoverVideos,
+            });
             if (!prepared) {
               scanned++;
               return null;
             }
 
+            if (prepared.photoRecord.mediaType === "video") {
+              const videoId = await reattachMovedVideo(
+                db,
+                prepared.photoRecord,
+                current
+              );
+              if (videoId !== null) {
+                moved++;
+                scanned++;
+                return { type: "existing" as const, photoId: videoId };
+              }
+            }
             scanned++;
             return { type: "new" as const, ...prepared };
           } catch (error) {
@@ -1674,6 +1794,10 @@ export async function scanFolder(
 
           requestLibraryHashBackfill();
           for (const { photoId, record } of insertedPairs) {
+            if (record.photoRecord.mediaType === "video") {
+              scheduleVideoPreviews();
+              continue;
+            }
             checkNewPhotoDuplicates(
               photoId,
               record.phash,
@@ -1703,6 +1827,10 @@ export async function scanFolder(
                 const photoId = result.insertedId;
                 photoIds.push(photoId);
                 newPhotoIds.push(photoId);
+                if (record.photoRecord.mediaType === "video") {
+                  scheduleVideoPreviews();
+                  continue;
+                }
                 requestLibraryHashBackfill();
 
                 checkNewPhotoDuplicates(
@@ -1781,6 +1909,17 @@ export async function scanFolder(
           rootCheckedAt,
           scanResult
         );
+        if (
+          discoverVideos &&
+          !options?.background &&
+          videoImportEnabled() &&
+          (scanResult === "complete" || scanResult === "empty")
+        ) {
+          db.update(folders)
+            .set({ videoScanned: true })
+            .where(libraryPathCondition(folders.path, resolvedPath))
+            .run();
+        }
       }
       if (
         !(incomplete || unexpectedlyEmpty) ||
@@ -2016,6 +2155,9 @@ async function applyWatcherAdd(
     await checkWatchedSource(context, filePath, false);
     return;
   }
+  if (isVideoFile(filePath) && !videoImportEnabled()) {
+    return;
+  }
   const key = importPathKey(filePath);
   if (plan.unresolved.has(key)) {
     watcherStats.skipped++;
@@ -2060,7 +2202,9 @@ function queueWatcherAdd(context: WatcherContext, filePath: string): void {
         if (!active.length) {
           return;
         }
-        const files = active.map((item) => item.filePath);
+        const files = active
+          .map((item) => item.filePath)
+          .filter(shouldIndexPicture);
         const current = () =>
           active.some((item) => isCurrentWatcher(item.context));
         const directories = await reconcileMovedLibraryFolders(
@@ -2068,7 +2212,7 @@ function queueWatcherAdd(context: WatcherContext, filePath: string): void {
           files,
           {
             current,
-            include: shouldIndex,
+            include: shouldIndexPicture,
             skipDirectory: isSkippedDirectory,
           }
         );
@@ -2084,7 +2228,7 @@ function queueWatcherAdd(context: WatcherContext, filePath: string): void {
             (file) => !directories?.blocked.has(importPathKey(file))
           ),
           current,
-          shouldIndex,
+          shouldIndexPicture,
           isSkippedDirectory
         );
         if (plan.candidatesChanged) {

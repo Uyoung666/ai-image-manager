@@ -2,7 +2,15 @@ import fs from "node:fs";
 import { os } from "@orpc/server";
 import { BrowserWindow, dialog, nativeImage, shell } from "electron";
 import { z } from "zod";
+import { resolveLibraryVideo } from "@/services/http-server";
 import { openExternalLinkInputSchema } from "./schemas";
+
+export const openLibraryVideo = os
+  .input(z.object({ id: z.number().int().positive() }))
+  .handler(async ({ input }) => {
+    const original = resolveLibraryVideo(input.id);
+    return { ok: !!original && (await shell.openPath(original)) === "" };
+  });
 
 export const openExternalLink = os
   .input(openExternalLinkInputSchema)

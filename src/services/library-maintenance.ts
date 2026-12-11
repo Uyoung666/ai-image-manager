@@ -307,6 +307,7 @@ export function getLibraryHealth(folderId?: number) {
       refreshStatus: libraryRefreshStatus,
       pendingMove,
       count: count(),
+      videos: sql<number>`sum(case when ${photos.mediaType} = 'video' then 1 else 0 end)`,
     })
     .from(photos)
     .where(active)
@@ -403,6 +404,7 @@ export function getLibraryHealth(folderId?: number) {
   return {
     counts,
     offlineCount: counts.offline,
+    videoCount: rows.reduce((sum, row) => sum + row.videos, 0),
     unassignedCount,
     total,
     unavailable,

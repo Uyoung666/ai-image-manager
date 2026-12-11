@@ -10,6 +10,7 @@ import { scheduleImage } from "./image-scheduler";
 const DISPLAY_PIPELINE_VERSION = 2;
 const MEDIA_PRELOAD_CONCURRENCY = 4;
 const REPAIRED_PREVIEW = /-r-([a-f0-9]{16})\.webp$/i;
+const PATH_SEPARATOR = /[/\\]/;
 
 export function previewRepairVersion(thumbnailPath?: string | null): string {
   const repair = thumbnailPath?.match(REPAIRED_PREVIEW)?.[1];
@@ -57,6 +58,34 @@ export function toBrowsePreviewUrl(
     return `local-media://browse-preview/?${params}`;
   }
   return `http://127.0.0.1:${port}/photo-thumbnail?${params}`;
+}
+
+export function toVideoStreamUrl(id: number): string {
+  const port = getHttpPortSync();
+  if (!port || id <= 0) {
+    return "";
+  }
+  const params = new URLSearchParams({
+    id: String(id),
+    token: getHttpAuthToken(),
+  });
+  return `http://127.0.0.1:${port}/video-stream?${params}`;
+}
+
+export function toVideoCoverUrl(
+  id: number,
+  thumbnailPath?: string | null
+): string {
+  const port = getHttpPortSync();
+  if (!port || id <= 0 || !thumbnailPath) {
+    return "";
+  }
+  const params = new URLSearchParams({
+    id: String(id),
+    v: thumbnailPath.split(PATH_SEPARATOR).at(-1) ?? "",
+    token: getHttpAuthToken(),
+  });
+  return `http://127.0.0.1:${port}/video-cover?${params}`;
 }
 
 function getHttpAuthToken(): string {

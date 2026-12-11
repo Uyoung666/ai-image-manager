@@ -76,6 +76,7 @@ interface Photo extends LibraryPhotoStatus {
   animationFrameCount?: number | null;
   animationLoopCount?: number | null;
   dominantColors?: string | null;
+  durationMs?: number | null;
   fileDate?: number | null;
   filename: string;
   fileSize: number;
@@ -84,6 +85,7 @@ interface Photo extends LibraryPhotoStatus {
   isFavorite?: boolean;
   isIndexed: boolean;
   match?: SearchMatch;
+  mediaType?: import("@/types/media").MediaType;
   path: string;
   thumbnailPath: string | null;
   thumbnailSmallPath?: string | null;
@@ -1999,6 +2001,7 @@ export const PhotoGrid = memo(
             deleting={deletingIdsRef.current?.has(photo.id)}
             disableDrag={disablePhotoDrag}
             dominantColors={photo.dominantColors}
+            durationMs={photo.durationMs}
             faceOverlays={faceOverlayByPhotoId?.get(photo.id)}
             faceOverlaysVisible={faceOverlaysVisible}
             filename={photo.filename}
@@ -2017,6 +2020,7 @@ export const PhotoGrid = memo(
             // loading defers even cached images after restoring a scrolled view.
             loading="eager"
             match={photo.match}
+            mediaType={photo.mediaType}
             onClick={handlePhotoClick}
             onDoubleClick={onDoubleClick}
             onNameFace={onNameFace}

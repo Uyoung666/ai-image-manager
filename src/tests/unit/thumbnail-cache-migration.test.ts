@@ -113,6 +113,22 @@ it("does not preserve an existing preview outside the managed cache root", async
   expect(storedPreview().path).toBeNull();
 });
 
+it("leaves a video cover reference for the video cache to manage on startup", async () => {
+  const coverDir = path.join(runtime.root, "video-covers");
+  fs.mkdirSync(coverDir);
+  const videoCover = path.join(coverDir, "2-cover.webp");
+  await writePreview(videoCover);
+  sqlite
+    .prepare(
+      "INSERT INTO photos (id, path, filename, thumbnail_path, media_type, created_at) VALUES (2, ?, ?, ?, 'video', 0)"
+    )
+    .run(path.join(runtime.root, "movie.mp4"), "movie.mp4", videoCover);
+  initThumbnailer();
+  expect(
+    sqlite.prepare("SELECT thumbnail_path AS path FROM photos WHERE id=2").get()
+  ).toEqual({ path: videoCover });
+});
+
 it("rebases the same managed file after copying the data directory", async () => {
   await writePreview(historical);
   const previous = path.join(

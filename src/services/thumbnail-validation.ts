@@ -18,9 +18,10 @@ let epoch = 0;
 
 export function validateThumbnail(
   filePath: string,
-  stat: fs.Stats
+  stat: fs.Stats,
+  decodeWebp = false
 ): Promise<sharp.Metadata> {
-  return validateResource(filePath, stat, false).then(
+  return validateResource(filePath, stat, false, decodeWebp).then(
     (result) => result.metadata
   );
 }
@@ -36,10 +37,11 @@ export function readValidatedThumbnail(
 function validateResource(
   filePath: string,
   stat: fs.Stats,
-  readBuffer: boolean
+  readBuffer: boolean,
+  decodeWebp = false
 ): Promise<ValidatedThumbnail> {
   const normalized = path.resolve(filePath);
-  const key = `${process.platform === "win32" ? normalized.toLowerCase() : normalized}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.birthtimeMs}`;
+  const key = `${process.platform === "win32" ? normalized.toLowerCase() : normalized}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.birthtimeMs}:${decodeWebp}`;
   const cached = validated.get(key);
   if (cached) {
     recordGalleryMediaStat("thumbnailValidationHit");
@@ -54,7 +56,8 @@ function validateResource(
   const started = performance.now();
   const task = (async () => {
     const buffer =
-      readBuffer && stat.size <= GALLERY_CONFIG.validationReadBufferBytes
+      decodeWebp ||
+      (readBuffer && stat.size <= GALLERY_CONFIG.validationReadBufferBytes)
         ? await fs.promises.readFile(filePath)
         : undefined;
     if (buffer) {
@@ -65,13 +68,23 @@ function validateResource(
       recordGalleryMediaStat("thumbnailBufferBytes", buffer.length);
     }
     const metadataStarted = performance.now();
-    const metadata = await sharp(buffer ?? filePath).metadata();
+    const image = sharp(
+      buffer ?? filePath,
+      decodeWebp ? { limitInputPixels: 1280 ** 2 } : undefined
+    );
+    const metadata = await image.metadata();
     recordGalleryMediaStat(
       "thumbnailMetadataMs",
       performance.now() - metadataStarted
     );
     if (!(metadata.width && metadata.height)) {
       throw new Error("Invalid thumbnail dimensions");
+    }
+    if (decodeWebp) {
+      if (metadata.format !== "webp") {
+        throw new Error("Invalid video cover format");
+      }
+      await image.raw().toBuffer();
     }
     if (generation === epoch) {
       validated.set(key, metadata);

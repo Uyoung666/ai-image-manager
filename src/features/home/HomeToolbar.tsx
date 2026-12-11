@@ -101,7 +101,7 @@ export function HomeToolbar({
       <div className="home-toolbar-compact-context min-w-0 items-center gap-2 px-3 pt-1 text-[11px] text-muted-foreground">
         <GalleryContextLabel label={galleryContextLabel} />
         <span className="shrink-0 tabular-nums">
-          {t("photosCount", { count: totalPhotos.toLocaleString() })}
+          {t("video.items", { count: totalPhotos.toLocaleString() })}
         </span>
       </div>
       <SearchBar
@@ -158,7 +158,7 @@ export function HomeToolbar({
             <div className="min-w-0">
               <GalleryContextLabel label={galleryContextLabel} />
               <div className="text-[10px] text-muted-foreground/70 tabular-nums">
-                {t("photosCount", { count: totalPhotos.toLocaleString() })}
+                {t("video.items", { count: totalPhotos.toLocaleString() })}
               </div>
             </div>
           </div>

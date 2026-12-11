@@ -490,6 +490,9 @@ registry.register({
 
     resumeInterruptedImports();
     startLibraryReconciliation();
+    import("./video-catalog")
+      .then(({ scheduleVideoPreviews }) => scheduleVideoPreviews())
+      .catch(() => undefined);
   },
   stop: async () => {
     startupSourceController?.abort();

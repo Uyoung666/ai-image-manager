@@ -1,8 +1,13 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { libraryReliabilityActions as actions } from "@/actions/library-reliability";
+import {
+  readVideoImportSetting,
+  selectFolderToRescan,
+  writeVideoImportSetting,
+} from "@/actions/photo-operations";
 import { LibraryPathText } from "@/components/LibraryPathText";
 import { LibraryRelinkPreview } from "@/components/LibraryRelinkPreview";
 import {
@@ -12,12 +17,14 @@ import {
 import { LibraryTaskPanel } from "@/components/LibraryTaskPanel";
 import { SettingsPageShell } from "@/components/settings/settings-page-shell";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { LIBRARY_HEALTH_QUERY } from "@/hooks/use-library-change";
 import { libraryErrorKey } from "@/utils/library-error";
 
 type Task = Awaited<ReturnType<typeof actions.getTask>>;
 export type RelinkPreview = NonNullable<Task["preview"]>;
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the page coordinates source health and recovery panels.
 function LibrarySettingsPage() {
   const { t } = useTranslation();
   const client = useQueryClient();
@@ -155,6 +162,7 @@ function LibrarySettingsPage() {
     (folder) => folder.attentionCount > 0 || folder.unavailable > 0
   );
   const hasAffected = affected.length + unassignedCount > 0;
+  const videoCount = health.data?.videoCount ?? 0;
   return (
     <SettingsPageShell
       description={preview ? undefined : t("libraryReliability.description")}
@@ -169,9 +177,12 @@ function LibrarySettingsPage() {
       }
       title={t("libraryReliability.title")}
     >
+      {!preview && <VideoImportSetting />}
       {health.data && !preview && (
         <p className="text-muted-foreground text-xs">
-          {t("libraryReliability.summary", health.data)} ·{" "}
+          {t("video.items", { count: health.data.total.toLocaleString() })} ·{" "}
+          {t("video.image")} {(health.data.total - videoCount).toLocaleString()}{" "}
+          · {t("video.video")} {videoCount.toLocaleString()} ·{" "}
           {t("libraryReliability.offlineCount", {
             count: health.data.offlineCount,
           })}
@@ -384,6 +395,71 @@ export const Route = createFileRoute("/settings/library")({
     unassigned: input.unassigned === true || undefined,
   }),
 });
+function VideoImportSetting() {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const rescan = useMutation({ mutationFn: selectFolderToRescan });
+  const key = ["library-video-import"];
+  const { data, isError } = useQuery({
+    queryKey: key,
+    queryFn: readVideoImportSetting,
+  });
+  return (
+    <div className="flex min-w-0 flex-wrap items-start justify-between gap-2 rounded-md border border-border p-3">
+      <div className="min-w-0 flex-1">
+        <p className="text-sm">{t("video.import")}</p>
+        <p className="wrap-anywhere text-muted-foreground text-xs">
+          {t("video.importHint")}
+        </p>
+        {(failed || isError) && (
+          <p className="text-destructive text-xs" role="alert">
+            {t("video.settingFailed")}
+          </p>
+        )}
+      </div>
+      <Switch
+        ariaLabel={t("video.import")}
+        checked={data ?? true}
+        disabled={data === undefined || saving}
+        onCheckedChange={async (enabled) => {
+          setSaving(true);
+          setFailed(false);
+          try {
+            await writeVideoImportSetting(enabled);
+            queryClient.setQueryData(key, enabled);
+          } catch {
+            setFailed(true);
+          } finally {
+            setSaving(false);
+          }
+        }}
+      />
+      <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
+        <Button
+          disabled={!data || saving || rescan.isPending}
+          onClick={() => rescan.mutate()}
+          size="sm"
+          variant="outline"
+        >
+          {t("video.rescanFolder")}
+        </Button>
+        {rescan.data && (
+          <p className="text-muted-foreground text-xs" role="status">
+            {t("video.rescanQueued")}
+          </p>
+        )}
+        {rescan.isError && (
+          <p className="text-destructive text-xs" role="alert">
+            {t("toastScanFolderFailed")}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function positiveId(value: unknown) {
   const id = Number(value);
   return Number.isSafeInteger(id) && id > 0 ? id : undefined;

@@ -329,7 +329,7 @@ export function initDatabase(): ReturnType<typeof drizzle> {
     const norm = currentThumbDir.replace(/\\/g, "/").toLowerCase();
     const rows = sqlite
       .prepare(
-        "SELECT id, thumbnail_path AS p FROM photos WHERE thumbnail_path IS NOT NULL AND thumbnail_path != ''"
+        "SELECT id, thumbnail_path AS p FROM photos WHERE media_type = 'image' AND thumbnail_path IS NOT NULL AND thumbnail_path != ''"
       )
       .all() as { id: number; p: string }[];
     const update = sqlite.prepare(

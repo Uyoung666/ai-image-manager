@@ -46,6 +46,7 @@ import {
 import { ipc } from "@/ipc/manager";
 import { getTagDisplayName } from "@/localization/tag-display";
 import type { LibraryPhotoStatus } from "@/types/library-reliability";
+import type { MediaType, VideoMetadata } from "@/types/media";
 import type { PhotoProvenance } from "@/types/photo-metadata";
 import { getDateLocale } from "@/utils/date-locale";
 import {
@@ -53,13 +54,16 @@ import {
   toLocalMediaUrl,
 } from "@/utils/local-media-url";
 import { notifyTagsChanged } from "@/utils/tag-change-event";
+import { VideoDetails } from "./VideoPlayer";
 
-interface PhotoDetail extends LibraryPhotoStatus {
+interface PhotoDetail extends LibraryPhotoStatus, VideoMetadata {
+  fileDate?: number | null;
   filename: string;
   fileSize: number;
-  format?: string;
+  format?: string | null;
   height: number;
   id: number;
+  mediaType?: MediaType;
   path: string;
   thumbnailPath?: string | null;
   thumbnailVersion?: string;
@@ -155,7 +159,14 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-export function PhotoDetailPanel({
+export function PhotoDetailPanel(props: PhotoDetailPanelProps) {
+  if (props.photo?.mediaType === "video") {
+    return <VideoDetails onClose={props.onClose} photo={props.photo} />;
+  }
+  return <ImageDetailPanel {...props} />;
+}
+
+function ImageDetailPanel({
   photo,
   onClose,
   onNavigate,
@@ -1335,7 +1346,10 @@ export function PhotoDetailPanel({
 
           <ContentCredentialSection
             key={`${displayPhoto.id}:${displayPhoto.path}`}
-            photo={displayPhoto}
+            photo={{
+              ...displayPhoto,
+              format: displayPhoto.format ?? undefined,
+            }}
             provenance={exif?.advanced?.provenance}
           />
 

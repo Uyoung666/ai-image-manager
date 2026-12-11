@@ -12,6 +12,7 @@ import {
   photos,
   photoTags,
 } from "@/db/schema";
+import { mediaCatalogColumns } from "@/services/gallery-listing";
 import { gifMetadataColumns } from "@/services/gif-metadata";
 import { libraryStatusColumns } from "@/services/library-status-query";
 import { readPhotoExif } from "@/services/photo-exif";
@@ -306,7 +307,7 @@ export const listPhotos = os.input(ListSchema).handler(({ input }) => {
       fileDate: photos.fileDate,
       width: photos.width,
       height: photos.height,
-      format: photos.format,
+      ...mediaCatalogColumns,
       thumbnailPath: photos.thumbnailPath,
       dominantColors: photos.dominantColors,
       isFavorite: photos.isFavorite,
@@ -448,7 +449,7 @@ export const getPhotoDetail = os.input(IdSchema).handler(({ input }) => {
       fileDate: photos.fileDate,
       width: photos.width,
       height: photos.height,
-      format: photos.format,
+      ...mediaCatalogColumns,
       colorSpace: photos.colorSpace,
       hasAlpha: photos.hasAlpha,
       thumbnailPath: photos.thumbnailPath,

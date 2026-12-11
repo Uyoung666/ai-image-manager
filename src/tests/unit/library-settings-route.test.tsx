@@ -24,6 +24,9 @@ const state = vi.hoisted(() => ({
   getActiveTask: vi.fn(),
   getTask: vi.fn(),
   cancelTask: vi.fn(),
+  readVideoSetting: vi.fn(),
+  selectFolderToRescan: vi.fn(),
+  writeVideoSetting: vi.fn(),
   reconcile: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", () => ({
@@ -35,6 +38,11 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 vi.mock("@/actions/library-reliability", () => ({
   libraryReliabilityActions: state,
+}));
+vi.mock("@/actions/photo-operations", () => ({
+  readVideoImportSetting: state.readVideoSetting,
+  selectFolderToRescan: state.selectFolderToRescan,
+  writeVideoImportSetting: state.writeVideoSetting,
 }));
 vi.mock("@/components/LibrarySettingsPhoto", () => ({
   LibrarySettingsPhoto: ({
@@ -75,6 +83,9 @@ beforeEach(() => {
     items: [],
   });
   state.getActiveTask.mockResolvedValue(null);
+  state.readVideoSetting.mockResolvedValue(true);
+  state.writeVideoSetting.mockResolvedValue(undefined);
+  state.selectFolderToRescan.mockResolvedValue({ status: "queued" });
 });
 afterEach(() => {
   cleanup();
@@ -88,6 +99,27 @@ function mount() {
     </QueryClientProvider>
   );
 }
+it("loads and updates the video import setting", async () => {
+  mount();
+  const toggle = await screen.findByRole("checkbox", { name: "video.import" });
+  await waitFor(() => expect(toggle).toBeEnabled());
+  expect(toggle).toBeChecked();
+  fireEvent.click(toggle);
+  await waitFor(() => expect(toggle).not.toBeChecked());
+  expect(state.writeVideoSetting).toHaveBeenCalledWith(false);
+});
+
+it("offers a manual video rescan and confirms the request is queued", async () => {
+  mount();
+  const button = await screen.findByRole("button", {
+    name: "video.rescanFolder",
+  });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  await screen.findByText("video.rescanQueued");
+  expect(state.selectFolderToRescan).toHaveBeenCalledTimes(1);
+});
+
 it("opens the requested photo directly even when default attention filtering excludes it", async () => {
   state.search = { photoId: 7 };
   state.getPhotos.mockResolvedValue({

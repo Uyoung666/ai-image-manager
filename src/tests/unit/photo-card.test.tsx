@@ -73,6 +73,29 @@ describe("PhotoCard", () => {
     expect(img).not.toBeInTheDocument();
   });
 
+  it("identifies videos by their duration or a single text label if unavailable", () => {
+    const props = {
+      ...baseProps,
+      filename: "clip.mp4",
+      mediaType: "video" as const,
+      path: "C:/Photos/clip.mp4",
+    };
+    const { rerender } = render(<PhotoCard {...props} durationMs={10_500} />);
+    expect(screen.getByText("00:10")).toHaveClass("right-2", "bottom-2");
+    expect(screen.queryByRole("img", { name: "video.video" })).toBeNull();
+    expect(screen.queryByText("video.video")).toBeNull();
+
+    rerender(<PhotoCard {...props} durationMs={null} />);
+    expect(screen.getByText("video.video")).toHaveClass("right-2", "bottom-2");
+    expect(screen.queryByText("00:10")).toBeNull();
+
+    rerender(
+      <PhotoCard {...props} durationMs={10_500} sourceStatus="offline" />
+    );
+    expect(screen.getByText("00:10")).toHaveClass("right-2", "bottom-7");
+    expect(screen.getByText("libraryReliability.status.offline")).toBeVisible();
+  });
+
   it("previews a selected GIF after pointer release and stops on drag or leave", () => {
     render(
       <PhotoCard

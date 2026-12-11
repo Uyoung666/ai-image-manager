@@ -519,6 +519,27 @@
       "when": 1796652849848,
       "tag": "0073_library_directory_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "6",
+      "when": 1796779957509,
+      "tag": "0074_video_library",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "6",
+      "when": 1796780872728,
+      "tag": "0075_video_file_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "6",
+      "when": 1796867022357,
+      "tag": "0076_video_cover_version",
+      "breakpoints": true
     }
   ]
 }

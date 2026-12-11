@@ -924,17 +924,25 @@ export function Sidebar({
         setTagCtx(null);
       }
     }
-    function handleKey(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        closeCtx();
-        setTagCtx(null);
+    function handleKey(e: Event) {
+      if (!(e instanceof KeyboardEvent) || e.key !== "Escape") {
+        return;
       }
+      if (folderCtx) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      closeCtx();
+      setTagCtx(null);
     }
+    // The folder menu is portaled above the compact sidebar's focus trap.
+    const keyboardTarget = folderCtx ? window : document;
+    const capture = Boolean(folderCtx);
     document.addEventListener("mousedown", handleClick);
-    document.addEventListener("keydown", handleKey);
+    keyboardTarget.addEventListener("keydown", handleKey, capture);
     return () => {
       document.removeEventListener("mousedown", handleClick);
-      document.removeEventListener("keydown", handleKey);
+      keyboardTarget.removeEventListener("keydown", handleKey, capture);
     };
   }, [folderCtx, tagCtx, closeCtx]);
 
@@ -1953,7 +1961,7 @@ export function Sidebar({
             ref={ctxRef}
             style={{
               left: Math.min(folderCtx.x, window.innerWidth - 160),
-              top: Math.min(folderCtx.y, window.innerHeight - 180),
+              top: Math.max(8, Math.min(folderCtx.y, window.innerHeight - 200)),
             }}
           >
             <div className="truncate px-3 py-1 font-medium text-[10px] text-muted-foreground/70 uppercase tracking-wider">
@@ -1991,6 +1999,23 @@ export function Sidebar({
               >
                 <Paintbrush className="h-3.5 w-3.5" />
                 {t("customizeFolderAppearance")}
+              </button>
+            </IconMotionTrigger>
+            <IconMotionTrigger asChild>
+              <button
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] transition-colors hover:bg-foreground/5"
+                data-press-feedback="row"
+                onClick={() => {
+                  const folder = folderById.get(folderCtx.folderId);
+                  if (folder) {
+                    onAddFolder(folder.path);
+                  }
+                  closeCtx();
+                }}
+                type="button"
+              >
+                <ScanSearch className="h-3.5 w-3.5" />
+                {t("video.rescanCurrentFolder")}
               </button>
             </IconMotionTrigger>
             <IconMotionTrigger asChild>

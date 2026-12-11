@@ -17,18 +17,20 @@ import {
 } from "@/components/ui/tooltip";
 import { ipc } from "@/ipc/manager";
 import { getTagDisplayName } from "@/localization/tag-display";
+import type { MediaType, VideoMetadata } from "@/types/media";
 import type { PhotoProvenance } from "@/types/photo-metadata";
 import { getDateLocale } from "@/utils/date-locale";
 
-export interface LightboxInfoPhoto {
+export interface LightboxInfoPhoto extends VideoMetadata {
   animationDurationMs?: number | null;
   animationFrameCount?: number | null;
   fileDate?: number | null;
   filename: string;
   fileSize: number;
-  format?: string;
+  format?: string | null;
   height: number;
   id: number;
+  mediaType?: MediaType;
   path: string;
   width: number;
 }

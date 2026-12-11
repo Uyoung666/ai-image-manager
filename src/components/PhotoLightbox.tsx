@@ -18,6 +18,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -93,8 +94,16 @@ import {
   toGalleryThumbnailUrl,
   toLocalMediaUrl,
 } from "@/utils/local-media-url";
+import { nextSlideshowIndex } from "@/utils/next-slideshow-index";
 
+const VIDEO_SEEK_DIRECTIONS: Record<string, -1 | 1 | undefined> = {
+  ArrowLeft: -1,
+  ArrowRight: 1,
+};
 const GIF_EXTENSION = /\.gif$/i;
+
+import { openLibraryVideo } from "@/actions/shell";
+import { VideoDetails, VideoPlayer } from "./VideoPlayer";
 
 export interface LightboxPhoto extends LightboxInfoPhoto, LibraryPhotoStatus {
   isFavorite?: boolean | null;
@@ -268,6 +277,11 @@ export const PhotoLightbox = memo(function PhotoLightbox({
 
   const safeIndex = photos.length ? clamp(photoIndex, 0, photos.length - 1) : 0;
   const photo = photos[safeIndex];
+  const isVideo = photo?.mediaType === "video";
+  const canAdvanceSlideshow = useMemo(
+    () => nextSlideshowIndex(photos, safeIndex) !== safeIndex,
+    [photos, safeIndex]
+  );
   const sourceUnavailable = isLibrarySourceUnavailable(photo?.sourceStatus);
   useEffect(() => {
     if (open) {
@@ -337,7 +351,9 @@ export const PhotoLightbox = memo(function PhotoLightbox({
     zoomMode,
   ]);
   const media =
-    photo && browseMedia(photo, imageArea, dpr, repairKey === photoKey);
+    photo && !isVideo
+      ? browseMedia(photo, imageArea, dpr, repairKey === photoKey)
+      : undefined;
   const dynamicGif =
     !sequencePlayback &&
     Boolean(
@@ -364,13 +380,18 @@ export const PhotoLightbox = memo(function PhotoLightbox({
         ) || legacyPreviewUrl
       : (media?.fit ?? null);
   const fit = useLightboxImage({
-    enabled: open && !sequencePlayback && area.width > 0 && area.height > 0,
+    enabled:
+      open &&
+      !isVideo &&
+      !sequencePlayback &&
+      area.width > 0 &&
+      area.height > 0,
     photoId: photo?.id,
     retry: sourceKey,
     src: fitSource,
   });
   const placeholder = useBrowsePlaceholder(
-    sequencePlayback || sourceUnavailable ? undefined : photo,
+    sequencePlayback || isVideo || sourceUnavailable ? undefined : photo,
     media?.fit ?? null,
     fit.loaded,
     media?.fit
@@ -431,7 +452,7 @@ export const PhotoLightbox = memo(function PhotoLightbox({
     safeIndex,
     imageArea,
     dpr,
-    open && !sequencePlayback,
+    open && !isVideo && !sequencePlayback,
     true,
     fit.loaded || original.loaded
   );
@@ -559,10 +580,12 @@ export const PhotoLightbox = memo(function PhotoLightbox({
         return;
       }
       setPhotoIndex((previous) => {
-        const next = (previous + direction + photos.length) % photos.length;
+        const next = manual
+          ? (previous + direction + photos.length) % photos.length
+          : nextSlideshowIndex(photos, previous);
         if (
-          (direction === 1 && previous === photos.length - 1) ||
-          (direction === -1 && previous === 0)
+          (direction === 1 && next < previous) ||
+          (direction === -1 && next > previous)
         ) {
           if (!reduceMotion) {
             setWrapPulse(true);
@@ -577,7 +600,7 @@ export const PhotoLightbox = memo(function PhotoLightbox({
         setPlaying(false);
       }
     },
-    [changePhotoView, photos.length, reduceMotion]
+    [changePhotoView, photos, reduceMotion]
   );
 
   const updateZoom = useCallback(
@@ -773,6 +796,9 @@ export const PhotoLightbox = memo(function PhotoLightbox({
   }, [t]);
 
   const startSlideshow = useCallback(() => {
+    if (!canAdvanceSlideshow) {
+      return;
+    }
     setSlideshowMode(true);
     setPlaying(true);
     if (isFullscreen) {
@@ -782,7 +808,7 @@ export const PhotoLightbox = memo(function PhotoLightbox({
     }
     setMoreOpen(false);
     setZoomOpen(false);
-  }, [isFullscreen]);
+  }, [canAdvanceSlideshow, isFullscreen]);
 
   const stopSlideshow = useCallback(() => {
     setPlaying(false);
@@ -884,6 +910,9 @@ export const PhotoLightbox = memo(function PhotoLightbox({
     for (let offset = -behind; offset <= ahead; offset += 1) {
       const index = (safeIndex + offset + photos.length) % photos.length;
       if (index === safeIndex || preloadedIndices.has(index)) {
+        continue;
+      }
+      if (photos[index].mediaType === "video") {
         continue;
       }
       preloadedIndices.add(index);
@@ -1016,7 +1045,9 @@ export const PhotoLightbox = memo(function PhotoLightbox({
   }, [open, revealControls]);
 
   useEffect(() => {
-    if (!(open && slideshowMode && playing && photos.length > 1)) {
+    if (
+      !(open && slideshowMode && playing && canAdvanceSlideshow && !isVideo)
+    ) {
       return;
     }
     const started = performance.now();
@@ -1034,7 +1065,9 @@ export const PhotoLightbox = memo(function PhotoLightbox({
       window.clearTimeout(timeout);
     };
   }, [
+    canAdvanceSlideshow,
     delay,
+    isVideo,
     navigate,
     open,
     photoIndex,
@@ -1103,7 +1136,9 @@ export const PhotoLightbox = memo(function PhotoLightbox({
         if (event.repeat || fullscreenPendingRef.current) {
           return;
         }
-        if (previewMenu.open) {
+        if (isVideo && document.fullscreenElement === rootRef.current) {
+          toggleFullscreen();
+        } else if (previewMenu.open) {
           setPreviewMenu((value) => ({ ...value, open: false }));
         } else if (zoomOpen || moreOpen) {
           setZoomOpen(false);
@@ -1117,6 +1152,36 @@ export const PhotoLightbox = memo(function PhotoLightbox({
         } else {
           requestClose();
         }
+        return;
+      }
+      if (isVideo) {
+        const video = rootRef.current?.querySelector("video");
+        const direction = VIDEO_SEEK_DIRECTIONS[event.key];
+        if (direction && event.shiftKey) {
+          navigate(direction);
+        } else if (direction && video && Number.isFinite(video.duration)) {
+          video.currentTime = Math.max(
+            0,
+            Math.min(video.duration, video.currentTime + direction * 5)
+          );
+        } else if (event.key === " " && video) {
+          if (video.paused) {
+            video.play().catch(() => undefined);
+          } else {
+            video.pause();
+          }
+        } else if (event.key.toLowerCase() === "m" && video) {
+          video.muted = !video.muted;
+        } else if (event.key.toLowerCase() === "f") {
+          toggleFullscreen();
+        } else if (event.key.toLowerCase() === "i") {
+          toggleInfo();
+        } else {
+          return;
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        revealControls();
         return;
       }
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
@@ -1169,6 +1234,7 @@ export const PhotoLightbox = memo(function PhotoLightbox({
     window.addEventListener("keydown", keydown, true);
     return () => window.removeEventListener("keydown", keydown, true);
   }, [
+    isVideo,
     closeInfoPanel,
     changePanelMode,
     gifUrl,
@@ -1438,115 +1504,119 @@ export const PhotoLightbox = memo(function PhotoLightbox({
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1 max-[540px]:justify-end max-[540px]:gap-0">
-            <Popover onOpenChange={setZoomOpen} open={zoomOpen}>
-              <Tooltip disabled={zoomOpen}>
-                <TooltipTrigger asChild>
-                  <PopoverTrigger asChild>
-                    <button
-                      aria-label={`${t("lightboxZoom")} · ${zoomLabel}`}
-                      className="lightbox-control-button gap-1.5 px-2 text-xs tabular-nums data-[state=open]:bg-white/15"
-                      type="button"
+            {!isVideo && (
+              <>
+                <Popover onOpenChange={setZoomOpen} open={zoomOpen}>
+                  <Tooltip disabled={zoomOpen}>
+                    <TooltipTrigger asChild>
+                      <PopoverTrigger asChild>
+                        <button
+                          aria-label={`${t("lightboxZoom")} · ${zoomLabel}`}
+                          className="lightbox-control-button gap-1.5 px-2 text-xs tabular-nums data-[state=open]:bg-white/15"
+                          type="button"
+                        >
+                          <ZoomIcon className="size-4" />
+                          <span className="max-w-28 truncate max-[440px]:sr-only">
+                            {zoomLabel}
+                          </span>
+                          <ChevronDown className="hidden size-3 sm:block" />
+                        </button>
+                      </PopoverTrigger>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom">
+                      {t("lightboxZoom")} · {zoomLabel}
+                    </TooltipContent>
+                  </Tooltip>
+                  {zoomOpen && (
+                    <PopoverContent
+                      align="end"
+                      aria-label={t("lightboxZoom")}
+                      className={LIGHTBOX_POPOVER_CLASS_NAME}
+                      collisionPadding={8}
+                      data-lightbox-controls
+                      onOpenAutoFocus={(event) => {
+                        event.preventDefault();
+                        zoomPanelRef.current?.focus({ preventScroll: true });
+                      }}
+                      portalContainer={rootRef.current}
+                      ref={zoomPanelRef}
+                      sideOffset={6}
                     >
-                      <ZoomIcon className="size-4" />
-                      <span className="max-w-28 truncate max-[440px]:sr-only">
-                        {zoomLabel}
-                      </span>
-                      <ChevronDown className="hidden size-3 sm:block" />
-                    </button>
-                  </PopoverTrigger>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">
-                  {t("lightboxZoom")} · {zoomLabel}
-                </TooltipContent>
-              </Tooltip>
-              {zoomOpen && (
-                <PopoverContent
-                  align="end"
-                  aria-label={t("lightboxZoom")}
-                  className={LIGHTBOX_POPOVER_CLASS_NAME}
-                  collisionPadding={8}
-                  data-lightbox-controls
-                  onOpenAutoFocus={(event) => {
-                    event.preventDefault();
-                    zoomPanelRef.current?.focus({ preventScroll: true });
-                  }}
-                  portalContainer={rootRef.current}
-                  ref={zoomPanelRef}
-                  sideOffset={6}
-                >
-                  <div className="flex min-w-0 items-center justify-between gap-1 px-1">
-                    <ControlButton
-                      label={t("zoomOut")}
-                      onClick={() => updateZoom(zoom / ZOOM_STEP)}
-                    >
-                      <Minus className="size-4" />
-                    </ControlButton>
-                    <span className="min-w-0 text-center text-white/70 tabular-nums">
-                      {zoomLabel}
-                    </span>
-                    <ControlButton
-                      label={t("zoomIn")}
-                      onClick={() => updateZoom(zoom * ZOOM_STEP)}
-                    >
-                      <Plus className="size-4" />
-                    </ControlButton>
-                  </div>
-                  <div className="my-1 border-white/10 border-t" />
-                  <MenuButton
-                    icon={<Maximize className="size-4 shrink-0" />}
-                    label={t("fitToScreen")}
-                    onClick={() => {
-                      updateZoom(1);
-                      setZoomOpen(false);
-                    }}
-                  />
-                  <MenuButton
-                    icon={
-                      <span
-                        aria-hidden="true"
-                        className="w-4 shrink-0 text-[10px]"
-                      >
-                        1:1
-                      </span>
-                    }
-                    label={t("actualSize")}
-                    onClick={() => {
-                      showActualPixels();
-                      setZoomOpen(false);
-                    }}
-                  />
-                  {!sequencePlayback && (
-                    <>
-                      <div className="my-1 border-white/10 border-t" />
-                      <div className="flex min-w-0 items-center justify-between gap-2 px-2.5 py-1.5 text-white/70">
-                        <span className="wrap-anywhere min-w-0">
-                          {t("lightboxLockView")}
+                      <div className="flex min-w-0 items-center justify-between gap-1 px-1">
+                        <ControlButton
+                          label={t("zoomOut")}
+                          onClick={() => updateZoom(zoom / ZOOM_STEP)}
+                        >
+                          <Minus className="size-4" />
+                        </ControlButton>
+                        <span className="min-w-0 text-center text-white/70 tabular-nums">
+                          {zoomLabel}
                         </span>
-                        <span className="inline-flex shrink-0">
-                          <Switch
-                            ariaLabel={t("lightboxLockView")}
-                            checked={lockView}
-                            onCheckedChange={setLockView}
-                          />
-                        </span>
+                        <ControlButton
+                          label={t("zoomIn")}
+                          onClick={() => updateZoom(zoom * ZOOM_STEP)}
+                        >
+                          <Plus className="size-4" />
+                        </ControlButton>
                       </div>
-                    </>
+                      <div className="my-1 border-white/10 border-t" />
+                      <MenuButton
+                        icon={<Maximize className="size-4 shrink-0" />}
+                        label={t("fitToScreen")}
+                        onClick={() => {
+                          updateZoom(1);
+                          setZoomOpen(false);
+                        }}
+                      />
+                      <MenuButton
+                        icon={
+                          <span
+                            aria-hidden="true"
+                            className="w-4 shrink-0 text-[10px]"
+                          >
+                            1:1
+                          </span>
+                        }
+                        label={t("actualSize")}
+                        onClick={() => {
+                          showActualPixels();
+                          setZoomOpen(false);
+                        }}
+                      />
+                      {!sequencePlayback && (
+                        <>
+                          <div className="my-1 border-white/10 border-t" />
+                          <div className="flex min-w-0 items-center justify-between gap-2 px-2.5 py-1.5 text-white/70">
+                            <span className="wrap-anywhere min-w-0">
+                              {t("lightboxLockView")}
+                            </span>
+                            <span className="inline-flex shrink-0">
+                              <Switch
+                                ariaLabel={t("lightboxLockView")}
+                                checked={lockView}
+                                onCheckedChange={setLockView}
+                              />
+                            </span>
+                          </div>
+                        </>
+                      )}
+                    </PopoverContent>
                   )}
-                </PopoverContent>
-              )}
-            </Popover>
-            <ControlButton
-              label={t("rotateLeft")}
-              onClick={() => rotateImage(-90)}
-            >
-              <RotateCcw className="size-4" />
-            </ControlButton>
-            <ControlButton
-              label={t("rotateRight")}
-              onClick={() => rotateImage(90)}
-            >
-              <RotateCw className="size-4" />
-            </ControlButton>
+                </Popover>
+                <ControlButton
+                  label={t("rotateLeft")}
+                  onClick={() => rotateImage(-90)}
+                >
+                  <RotateCcw className="size-4" />
+                </ControlButton>
+                <ControlButton
+                  label={t("rotateRight")}
+                  onClick={() => rotateImage(90)}
+                >
+                  <RotateCw className="size-4" />
+                </ControlButton>
+              </>
+            )}
             {photos.length > 1 && (
               <ControlButton
                 active={thumbnailsVisible}
@@ -1618,32 +1688,55 @@ export const PhotoLightbox = memo(function PhotoLightbox({
                       }}
                     />
                   )}
-                  <MenuButton
-                    icon={<Play className="h-4 w-4" />}
-                    label={t("playSlideshow")}
-                    onClick={startSlideshow}
-                  />
-                  <div className="my-1 border-white/10 border-t" />
-                  <MenuButton
-                    icon={<ImageIcon className="h-4 w-4" />}
-                    label={t("copyImage")}
-                    onClick={async () => {
-                      try {
-                        const ok =
-                          await window.electronAPI?.copyImageToClipboard?.(
-                            photo.path
-                          );
-                        if (ok) {
-                          toast.success(t("imageCopiedToClipboard"));
-                        } else {
-                          toast.error(t("copyFailed"));
-                        }
-                      } catch {
-                        toast.error(t("copyFailed"));
-                      }
-                      setMoreOpen(false);
-                    }}
-                  />
+                  {isVideo ? (
+                    <MenuButton
+                      icon={<Play className="h-4 w-4" />}
+                      label={t("video.openExternal")}
+                      onClick={() => {
+                        openLibraryVideo(photo.id)
+                          .then(({ ok }) => {
+                            if (!ok) {
+                              toast.error(t("video.openFailed"));
+                            }
+                          })
+                          .catch(() => toast.error(t("video.openFailed")));
+                        setMoreOpen(false);
+                      }}
+                    />
+                  ) : (
+                    <>
+                      {canAdvanceSlideshow && (
+                        <>
+                          <MenuButton
+                            icon={<Play className="h-4 w-4" />}
+                            label={t("playSlideshow")}
+                            onClick={startSlideshow}
+                          />
+                          <div className="my-1 border-white/10 border-t" />
+                        </>
+                      )}
+                      <MenuButton
+                        icon={<ImageIcon className="h-4 w-4" />}
+                        label={t("copyImage")}
+                        onClick={async () => {
+                          try {
+                            const ok =
+                              await window.electronAPI?.copyImageToClipboard?.(
+                                photo.path
+                              );
+                            if (ok) {
+                              toast.success(t("imageCopiedToClipboard"));
+                            } else {
+                              toast.error(t("copyFailed"));
+                            }
+                          } catch {
+                            toast.error(t("copyFailed"));
+                          }
+                          setMoreOpen(false);
+                        }}
+                      />
+                    </>
+                  )}
                   <MenuButton
                     icon={<Copy className="h-4 w-4" />}
                     label={t("copyPath")}
@@ -1732,7 +1825,8 @@ export const PhotoLightbox = memo(function PhotoLightbox({
           onPointerUp={endPan}
           ref={canvasRef}
         >
-          {imageError && (
+          {isVideo && <VideoPlayer key={photo.id} photo={photo} />}
+          {!isVideo && imageError && (
             <div className="flex max-w-full flex-col items-center gap-3 text-center [grid-area:1/1]">
               <ImageIcon className="h-10 w-10 text-white/25" />
               <p className="text-[13px] text-white/65">
@@ -1798,45 +1892,51 @@ export const PhotoLightbox = memo(function PhotoLightbox({
               {t("libraryReliability.detail.cached")}
             </p>
           )}
-          {frames.map((frame) => {
-            const selected = frame.state === visibleFrame;
-            const visible =
-              selected && frame.state.loaded && !imageError && !gifPlayer.ready;
-            return (
-              <img
-                alt={photo.filename}
-                aria-hidden={
-                  imageError || frame.state !== visibleFrame || undefined
-                }
-                className={`max-h-full max-w-full select-none object-contain ${visible ? "opacity-100" : "pointer-events-none opacity-0"}`}
-                data-browse-frame={
-                  frame.kind === "preview" ? "placeholder" : "clear"
-                }
-                data-browse-visible={visible || undefined}
-                data-lightbox-image={
-                  selected ||
-                  (sequencePlayback &&
-                    showPreview &&
-                    frame.kind === "preview") ||
-                  undefined
-                }
-                data-lightbox-original-frame={
-                  frame.state === originalFrame || undefined
-                }
-                data-lightbox-playback-frame={
-                  frame.kind === "preview" ? true : undefined
-                }
-                draggable={!(sourceUnavailable || previewPlayback || isZoomed)}
-                height={photo.height || undefined}
-                key={`${frame.kind}-${photo.id}-${frame.src}-${frame.retry}`}
-                onDoubleClick={toggleZoom}
-                onDragStart={startOriginalDrag}
-                ref={frame.state.ref}
-                style={imageStyle}
-                width={photo.width || undefined}
-              />
-            );
-          })}
+          {!isVideo &&
+            frames.map((frame) => {
+              const selected = frame.state === visibleFrame;
+              const visible =
+                selected &&
+                frame.state.loaded &&
+                !imageError &&
+                !gifPlayer.ready;
+              return (
+                <img
+                  alt={photo.filename}
+                  aria-hidden={
+                    imageError || frame.state !== visibleFrame || undefined
+                  }
+                  className={`max-h-full max-w-full select-none object-contain ${visible ? "opacity-100" : "pointer-events-none opacity-0"}`}
+                  data-browse-frame={
+                    frame.kind === "preview" ? "placeholder" : "clear"
+                  }
+                  data-browse-visible={visible || undefined}
+                  data-lightbox-image={
+                    selected ||
+                    (sequencePlayback &&
+                      showPreview &&
+                      frame.kind === "preview") ||
+                    undefined
+                  }
+                  data-lightbox-original-frame={
+                    frame.state === originalFrame || undefined
+                  }
+                  data-lightbox-playback-frame={
+                    frame.kind === "preview" ? true : undefined
+                  }
+                  draggable={
+                    !(sourceUnavailable || previewPlayback || isZoomed)
+                  }
+                  height={photo.height || undefined}
+                  key={`${frame.kind}-${photo.id}-${frame.src}-${frame.retry}`}
+                  onDoubleClick={toggleZoom}
+                  onDragStart={startOriginalDrag}
+                  ref={frame.state.ref}
+                  style={imageStyle}
+                  width={photo.width || undefined}
+                />
+              );
+            })}
           {gifUrl && (
             <canvas
               aria-hidden={!gifPlayer.ready}
@@ -1850,7 +1950,8 @@ export const PhotoLightbox = memo(function PhotoLightbox({
             />
           )}
           {gifUrl && <GifPlaybackControls player={gifPlayer} />}
-          {needsLoading &&
+          {!isVideo &&
+            needsLoading &&
             !gifPlayer.ready &&
             spinnerRequest === activeImageRequest && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
@@ -1912,7 +2013,7 @@ export const PhotoLightbox = memo(function PhotoLightbox({
               : "contents"
           }
         >
-          {slideshowMode && (
+          {slideshowMode && !isVideo && (
             <div
               className={`col-start-1 row-start-3 min-w-0 cursor-default overflow-x-auto overscroll-x-contain whitespace-nowrap border-white/10 border-t px-2 py-1.5 transition-opacity duration-200 motion-reduce:transition-none sm:px-3 ${isFullscreen ? "bg-black/70" : "bg-black/45"} ${playbackChromeClass || "pointer-events-auto"}`}
               data-lightbox-controls
@@ -2036,15 +2137,23 @@ export const PhotoLightbox = memo(function PhotoLightbox({
               type="button"
             />
           )}
-          <LightboxInfoPanel
-            fullscreen={isFullscreen}
-            onClose={closeInfoPanel}
-            onOpenExplorer={(path) => {
-              ipc.client.shell.openInExplorer({ path }).catch(() => undefined);
-            }}
-            photo={photo}
-            ref={infoPanelRef}
-          />
+          {isVideo ? (
+            <div className="z-40 col-start-2 row-span-full min-h-0 overflow-auto bg-popover p-3">
+              <VideoDetails onClose={closeInfoPanel} photo={photo} />
+            </div>
+          ) : (
+            <LightboxInfoPanel
+              fullscreen={isFullscreen}
+              onClose={closeInfoPanel}
+              onOpenExplorer={(path) => {
+                ipc.client.shell
+                  .openInExplorer({ path })
+                  .catch(() => undefined);
+              }}
+              photo={photo}
+              ref={infoPanelRef}
+            />
+          )}
         </>
       )}
 

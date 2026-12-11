@@ -115,6 +115,7 @@ import {
   parseBooleanPreference,
   parseCloseBehavior,
 } from "@/types/app-preferences";
+import { VIDEO_MIME_TYPES } from "@/types/media";
 import { getDataPath, initDataPath } from "@/utils/data-path";
 import { getFolderPaths } from "@/utils/folder-paths";
 import { isBenignRendererErrorMessage } from "@/utils/renderer-error-filter";
@@ -1742,6 +1743,9 @@ async function renderLocalMedia(
     return notFoundResponse();
   }
   const ext = path.extname(availablePath).toLowerCase();
+  if (Object.hasOwn(VIDEO_MIME_TYPES, ext)) {
+    return notFoundResponse();
+  }
   if (BROWSER_COMPATIBLE_EXTENSIONS.has(ext)) {
     return new Response(await fs.promises.readFile(availablePath), {
       headers: {

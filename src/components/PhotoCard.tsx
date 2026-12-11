@@ -23,6 +23,7 @@ import {
 import { canHoverGif, useGifHover } from "@/hooks/use-gif-hover";
 import { useGalleryThumbnail } from "@/hooks/useGalleryThumbnail";
 import type { LibraryPhotoStatus } from "@/types/library-reliability";
+import { formatVideoDuration, type MediaType } from "@/types/media";
 import type { SearchMatch } from "@/types/photo";
 import { browsePhotoKey } from "@/utils/browse-image";
 import { recordGalleryMediaStat } from "@/utils/gallery-perf";
@@ -32,6 +33,7 @@ import {
   toGalleryThumbnailUrl,
   toLocalMediaUrl,
   toOriginalMediaUrl,
+  toVideoCoverUrl,
 } from "@/utils/local-media-url";
 import { RecentlyViewedBadge } from "./RecentlyViewedBadge";
 
@@ -76,6 +78,7 @@ interface PhotoCardProps extends LibraryPhotoStatus {
   deleting?: boolean;
   disableDrag?: boolean;
   dominantColors?: string | null;
+  durationMs?: number | null;
   faceOverlay?: FaceOverlay;
   faceOverlays?: FaceOverlay[];
   faceOverlaysVisible?: boolean;
@@ -93,6 +96,7 @@ interface PhotoCardProps extends LibraryPhotoStatus {
   isSelected: boolean;
   loading?: "eager" | "lazy";
   match?: SearchMatch;
+  mediaType?: MediaType;
   onClick: (id: number, event: React.MouseEvent) => void;
   onDoubleClick: (id: number) => void;
   onNameFace?: (id: number) => void;
@@ -303,6 +307,8 @@ export const PhotoCard = memo(function PhotoCard({
   thumbnailPath,
   thumbnailSmallPath,
   thumbnailVersion,
+  mediaType,
+  durationMs,
   loading = "lazy",
   dominantColors,
   filename,
@@ -332,6 +338,7 @@ export const PhotoCard = memo(function PhotoCard({
   const { t } = useTranslation();
   const sourceUnavailable = isLibrarySourceUnavailable(sourceStatus);
   const disableDrag = preventDrag || sourceUnavailable;
+  const isVideo = mediaType === "video";
   const animatedGif = (animationFrameCount ?? 0) > 1;
   const gifHover = useGifHover(
     animatedGif ? toOriginalMediaUrl(path, thumbnailVersion) : "",
@@ -347,7 +354,7 @@ export const PhotoCard = memo(function PhotoCard({
       })
   );
   const [retryCount, setRetryCount] = useState(0);
-  const managed = Boolean(toGalleryThumbnailUrl(id, 256));
+  const managed = !isVideo && Boolean(toGalleryThumbnailUrl(id, 256));
   const gallery = useGalleryThumbnail({
     id,
     version: `${id}:${width}:${height}:${retryCount}${previewRepairVersion(thumbnailPath)}${sourceUnavailable ? ":cached" : ""}`,
@@ -365,28 +372,30 @@ export const PhotoCard = memo(function PhotoCard({
     priority: imagePriority,
     generation: queryGeneration,
   });
-  const hasThumbnail = managed ? Boolean(gallery.url) : Boolean(thumbnailPath);
-
   // ── URL 计算 ──────────────────────────────────────────────────────
   // toLocalMediaUrl 现在是同步函数（端口由 preload 在窗口创建时注入），
   // URL 在组件生命周期内稳定不变。
   const url = useMemo(() => {
+    if (isVideo) {
+      return toVideoCoverUrl(id, thumbnailPath);
+    }
     let base = gallery.url;
     if (!managed) {
       base = thumbnailPath ? toLocalMediaUrl(thumbnailPath) : "";
     }
-    return !managed && retryCount > 0
+    return base && !managed && retryCount > 0
       ? `${base}${base.includes("?") ? "&" : "?"}retry=${retryCount}`
       : base;
-  }, [thumbnailPath, retryCount, managed, gallery.url]);
+  }, [id, isVideo, thumbnailPath, retryCount, managed, gallery.url]);
+  const hasThumbnail = Boolean(url);
   const srcSet = useMemo(() => {
-    if (managed || !(thumbnailSmallPath && thumbnailPath)) {
+    if (isVideo || managed || !(thumbnailSmallPath && thumbnailPath)) {
       return undefined;
     }
     const smallUrl = toLocalMediaUrl(thumbnailSmallPath);
     const mediumUrl = toLocalMediaUrl(thumbnailPath);
     return `${smallUrl} 256w, ${mediumUrl} 512w`;
-  }, [thumbnailSmallPath, thumbnailPath, managed]);
+  }, [isVideo, thumbnailSmallPath, thumbnailPath, managed]);
 
   const [imgError, setImgError] = useState(false);
   useEffect(() => {
@@ -614,8 +623,10 @@ export const PhotoCard = memo(function PhotoCard({
 
   const handleImageError = useCallback(() => {
     recordGalleryMediaStat("photoCardImageError");
-    setImgError(true);
-  }, []);
+    if (!isVideo) {
+      setImgError(true);
+    }
+  }, [isVideo]);
 
   // Clamp extreme aspect ratios for visual consistency
   const rawAspect = width && height ? width / height : 4 / 3;
@@ -715,6 +726,16 @@ export const PhotoCard = memo(function PhotoCard({
     );
   }
 
+  const favoriteStarVisible = Boolean(onToggleFavorite && isFavorite);
+  const gifBadgePosition =
+    searchMatchLabel || favoriteStarVisible
+      ? "left-1/2 -translate-x-1/2"
+      : "left-2 group-hover:left-1/2 group-hover:-translate-x-1/2 group-focus-within:left-1/2 group-focus-within:-translate-x-1/2";
+  const videoLabelBottom =
+    recentlyViewed || sourceUnavailable || refreshStatus === "failed"
+      ? "bottom-7"
+      : "bottom-2";
+
   // ── 正常渲染 ──────────────────────────────────────────────────────
   return (
     <div
@@ -730,6 +751,7 @@ export const PhotoCard = memo(function PhotoCard({
         width,
         height,
       })}
+      data-media-type={mediaType}
       data-photo-id={id}
       data-photo-path={path}
       data-recently-viewed={recentlyViewed ? "true" : undefined}
@@ -781,7 +803,7 @@ export const PhotoCard = memo(function PhotoCard({
         hasThumbnail={hasThumbnail}
         height={height}
         hiddenByAnimation={gifHover.ready}
-        key={id}
+        key={isVideo ? `${id}:${url}` : id}
         loading={loading}
         onDisplayed={managed ? () => gallery.onDisplayed(url) : undefined}
         onError={handleImageError}
@@ -792,6 +814,15 @@ export const PhotoCard = memo(function PhotoCard({
         width={width}
       />
 
+      {isVideo && (
+        <span
+          className={`pointer-events-none absolute right-2 rounded bg-black/70 px-1.5 py-0.5 text-white text-xs tabular-nums ${videoLabelBottom}`}
+        >
+          {durationMs == null
+            ? t("video.video")
+            : formatVideoDuration(durationMs)}
+        </span>
+      )}
       {gifHover.src && (
         <img
           alt=""
@@ -809,7 +840,7 @@ export const PhotoCard = memo(function PhotoCard({
       {animatedGif && (
         <span
           aria-label={t("animatedGif")}
-          className={`pointer-events-none absolute top-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] text-white ${searchMatchLabel ? "left-1/2 -translate-x-1/2" : "left-2 group-hover:left-1/2 group-hover:-translate-x-1/2"}`}
+          className={`pointer-events-none absolute top-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] text-white ${gifBadgePosition}`}
           role="img"
         >
           GIF
@@ -886,7 +917,7 @@ export const PhotoCard = memo(function PhotoCard({
               className={`absolute top-2 left-2 flex h-5 w-5 items-center justify-center rounded-full transition-opacity ${
                 isFavorite
                   ? "opacity-100"
-                  : "hover:!opacity-100 opacity-0 group-hover:opacity-70"
+                  : "hover:!opacity-100 opacity-0 focus-visible:opacity-100 group-hover:opacity-70"
               }`}
               onClick={(e) => {
                 e.stopPropagation();

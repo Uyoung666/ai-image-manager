@@ -54,6 +54,8 @@ vi.mock("@/ipc/manager", () => ({
 
 vi.mock("@/utils/local-media-url", () => ({
   toGalleryThumbnailUrl: () => "",
+  toVideoCoverUrl: () => "",
+  toVideoStreamUrl: () => "",
   toBrowsePreviewUrl: (
     id: number,
     edge: number,
@@ -573,6 +575,33 @@ describe("PhotoLightbox", () => {
     expect(
       screen.getByRole("button", { name: "playSlideshow" })
     ).toBeInTheDocument();
+  });
+
+  it("skips videos in slideshows and still opens them during manual navigation", () => {
+    vi.useFakeTimers();
+    const mixed = [
+      photos[0],
+      {
+        ...photos[0],
+        id: 3,
+        mediaType: "video" as const,
+        filename: "clip.mp4",
+        path: "C:/Photos/clip.mp4",
+      },
+      photos[1],
+    ];
+    render(
+      <PhotoLightbox initialIndex={0} onClose={vi.fn()} open photos={mixed} />
+    );
+    fireEvent.keyDown(window, { key: " " });
+    act(() => vi.advanceTimersByTime(5000));
+    expect(screen.getByText("3 / 3")).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(5000));
+    expect(screen.getByText("1 / 3")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByText("2 / 3")).toBeInTheDocument();
+    expect(screen.getByText("video.playbackFailed")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "playSlideshow" })).toBeNull();
   });
 
   it("renders a single thumbnail frame while playing a sequence", async () => {

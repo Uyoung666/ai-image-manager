@@ -1,5 +1,6 @@
 import { isLibrarySourceUnavailable } from "@/components/LibraryPhotoStatus";
 import type { LibraryPhotoStatus } from "@/types/library-reliability";
+import type { MediaType } from "@/types/media";
 import { BROWSE_PREVIEW_EDGES } from "./gallery-config";
 import {
   toBrowsePreviewUrl,
@@ -10,6 +11,7 @@ import {
 export interface BrowsePhoto extends LibraryPhotoStatus {
   height: number;
   id: number;
+  mediaType?: MediaType;
   path: string;
   thumbnailPath?: string | null;
   thumbnailVersion?: string;

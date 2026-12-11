@@ -3,7 +3,11 @@ import { eq, sql } from "drizzle-orm";
 import { app, BrowserWindow, dialog } from "electron";
 import { z } from "zod";
 import { getDatabase } from "@/db";
-import { duplicateCleanupPlans, duplicateReviewGroups } from "@/db/schema";
+import {
+  duplicateCleanupPlans,
+  duplicateReviewGroups,
+  folders,
+} from "@/db/schema";
 import {
   getDuplicateSensitivityConfig,
   parseDuplicateSensitivity,
@@ -24,6 +28,7 @@ import {
   parseBooleanPreference,
   parseCloseBehavior,
 } from "@/types/app-preferences";
+import { VIDEO_IMPORT_SETTING } from "@/types/media";
 import {
   parseSearchHistoryPreferences,
   SEARCH_HISTORY_PREFERENCES_KEY,
@@ -123,7 +128,14 @@ export const updateDuplicateSettings = os
 export const setAppSetting = os
   .input(z.object({ key: z.string(), value: z.string() }))
   .handler(({ input }) => {
-    if (input.key === "sequence.detection.settings") {
+    if (input.key === VIDEO_IMPORT_SETTING) {
+      getDatabase().transaction((tx) => {
+        setSetting(input.key, input.value === "false" ? "false" : "true");
+        if (input.value === "false") {
+          tx.update(folders).set({ videoScanned: false }).run();
+        }
+      });
+    } else if (input.key === "sequence.detection.settings") {
       const normalized = normalizeSequenceDetectionSettings(
         JSON.parse(input.value)
       );

@@ -42,6 +42,9 @@ export const folders = sqliteTable(
     createdAt: integer("created_at")
       .notNull()
       .$defaultFn(() => Date.now()),
+    videoScanned: integer("video_scanned", { mode: "boolean" })
+      .notNull()
+      .default(false),
     explicitOnly: integer("explicit_only", { mode: "boolean" })
       .notNull()
       .default(false),
@@ -76,6 +79,17 @@ export const photos = sqliteTable(
     width: integer("width"),
     height: integer("height"),
     format: text("format"),
+    mediaType: text("media_type", { enum: ["image", "video"] })
+      .notNull()
+      .default("image"),
+    durationMs: integer("duration_ms"),
+    videoCodec: text("video_codec"),
+    audioCodec: text("audio_codec"),
+    frameRate: real("frame_rate"),
+    videoBitrate: integer("video_bitrate"),
+    videoPreviewRevision: integer("video_preview_revision"),
+    videoCoverVersion: integer("video_cover_version").notNull().default(0),
+    videoFileId: text("video_file_id"),
     animationFrameCount: integer("animation_frame_count"),
     animationDurationMs: integer("animation_duration_ms"),
     animationLoopCount: integer("animation_loop_count"),
@@ -151,6 +165,8 @@ export const photos = sqliteTable(
       .$defaultFn(() => Date.now()),
   },
   (table) => ({
+    mediaTypeIdx: index("idx_photos_media_type").on(table.mediaType),
+    videoFileIdIdx: index("idx_photos_video_file_id").on(table.videoFileId),
     folderIdIdx: index("idx_photos_folder_id").on(table.folderId),
     foldedPathIdx: index("idx_photos_path_folded").on(
       sql`lower(${table.path})`

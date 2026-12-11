@@ -35,6 +35,7 @@ function preparePhotoReader(db: ReturnType<typeof getDatabase>) {
     .select({
       id: photos.id,
       path: photos.path,
+      mediaType: photos.mediaType,
       deletedAt: photos.deletedAt,
       sourceStatus: photos.sourceStatus,
       sourceSize: photos.sourceSize,
@@ -245,6 +246,16 @@ export async function observeLibraryPhoto(
   ) {
     return false;
   }
+  if (row.mediaType === "video") {
+    const video = await import("./video-catalog");
+    const stat = await fs.stat(filePath).catch(() => null);
+    return (
+      !!stat?.isFile() &&
+      generation === observedGeneration &&
+      db === getDatabase() &&
+      video.refreshVideoFile(row, stat)
+    );
+  }
   // Reuse the scan's final stat only for the unchanged fast path. Writing a
   // baseline or accepting any possible change still requires fresh evidence.
   const before =
@@ -345,6 +356,14 @@ export async function retryLibraryPhotoRefresh(
   const row = readPhoto(db, id);
   if (!row || row.deletedAt !== null || row.sourceStatus !== "available") {
     return false;
+  }
+  if (row.mediaType === "video") {
+    const { requestVideoPreview } = await import("./video-catalog");
+    return (
+      requestedGeneration === generation &&
+      db === getDatabase() &&
+      requestVideoPreview(id)
+    );
   }
   const accepted = await observeLibraryPhoto(id, row.path);
   const stat = await fs.stat(row.path).catch(() => null);

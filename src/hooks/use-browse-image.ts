@@ -149,6 +149,7 @@ export function useBrowsePrefetch(
       streak >= 2 ? direction : 0,
       wrap
     )
+      .filter((target) => photos[target].mediaType !== "video")
       .map((target) => browseMedia(photos[target], area, dpr))
       .filter((media) => media.prefetch)
       .map((media) => media.fit);

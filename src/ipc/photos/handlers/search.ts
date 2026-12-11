@@ -31,6 +31,7 @@ import {
   searchByTextWithPlan as aiSearchByTextWithPlan,
   isAiSearchReady,
 } from "@/services/ai-embedder";
+import { mediaCatalogColumns } from "@/services/gallery-listing";
 import { gifMetadataColumns } from "@/services/gif-metadata";
 import { createImageSearchPreview } from "@/services/image-search-preview";
 import {
@@ -109,6 +110,7 @@ export const getImageSearchPreview = os
 // Excludes heavy columns (phash, contentHash, vectorId, duelPreviewPath)
 // that are never needed in search result lists, saving ~150+ bytes/photo.
 const SEARCH_PHOTO_COLUMNS = {
+  ...mediaCatalogColumns,
   ...libraryStatusColumns,
   id: photos.id,
   path: photos.path,
@@ -119,7 +121,6 @@ const SEARCH_PHOTO_COLUMNS = {
   fileDate: photos.fileDate,
   width: photos.width,
   height: photos.height,
-  format: photos.format,
   colorSpace: photos.colorSpace,
   hasAlpha: photos.hasAlpha,
   thumbnailPath: photos.thumbnailPath,

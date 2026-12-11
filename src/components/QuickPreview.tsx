@@ -2,7 +2,7 @@
 // biome-ignore-all lint/a11y/noNoninteractiveElementInteractions: scoped component lint cleanup preserves existing UI behavior
 // biome-ignore-all lint/a11y/useKeyWithClickEvents: scoped component lint cleanup preserves existing UI behavior
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, ArrowRight, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Film, Play, X } from "lucide-react";
 import {
   type MouseEvent,
   useCallback,
@@ -27,6 +27,7 @@ import {
   TooltipPortalProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { VideoPlayer } from "@/components/VideoPlayer";
 import {
   useBrowseArea,
   useBrowsePlaceholder,
@@ -38,6 +39,7 @@ import { useModalFocusTrap } from "@/hooks/use-modal-focus-trap";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { ipc } from "@/ipc/manager";
 import type { LibraryPhotoStatus } from "@/types/library-reliability";
+import { formatVideoDuration, type MediaType } from "@/types/media";
 import {
   browseMedia,
   browsePhotoKey,
@@ -50,11 +52,15 @@ import {
   subscribeGalleryData,
 } from "@/utils/gallery-data-source";
 
+import { toVideoCoverUrl } from "@/utils/local-media-url";
+
 interface QuickPreviewPhoto extends LibraryPhotoStatus {
+  durationMs?: number | null;
   fileDate?: number | null;
   filename: string;
   height: number;
   id: number;
+  mediaType?: MediaType;
   path: string;
   thumbnailPath?: string | null;
   thumbnailVersion?: string;
@@ -88,7 +94,7 @@ export function QuickPreview({
     index ?? 0,
     area,
     dpr,
-    Boolean(photos),
+    Boolean(photos) && photo.mediaType !== "video",
     false,
     readyPhoto === photoKey
   );
@@ -252,33 +258,41 @@ export function QuickPreview({
           }`}
           onClick={(e) => e.stopPropagation()}
         >
-          <QuickPreviewImage
-            area={area}
-            dpr={dpr}
-            key={photoKey}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              setPreviewMenu({
-                open: true,
-                photoPath: photo.path,
-                sourceUnavailable: isLibrarySourceUnavailable(
-                  photo.sourceStatus
-                ),
-                x: e.clientX,
-                y: e.clientY,
-              });
-            }}
-            onReady={setReadyPhoto}
-            onResolve={() => {
-              finishClose();
-              navigate({
-                to: "/settings/library",
-                search: { photoId: photo.id },
-                state: { libraryReturnIndex: returnIndex },
-              });
-            }}
-            photo={photo}
-          />
+          {photo.mediaType === "video" ? (
+            <QuickVideoPreview
+              active={animState !== "exiting"}
+              key={photo.id}
+              photo={photo}
+            />
+          ) : (
+            <QuickPreviewImage
+              area={area}
+              dpr={dpr}
+              key={photoKey}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setPreviewMenu({
+                  open: true,
+                  photoPath: photo.path,
+                  sourceUnavailable: isLibrarySourceUnavailable(
+                    photo.sourceStatus
+                  ),
+                  x: e.clientX,
+                  y: e.clientY,
+                });
+              }}
+              onReady={setReadyPhoto}
+              onResolve={() => {
+                finishClose();
+                navigate({
+                  to: "/settings/library",
+                  search: { photoId: photo.id },
+                  state: { libraryReturnIndex: returnIndex },
+                });
+              }}
+              photo={photo}
+            />
+          )}
           <div className="mt-3 flex max-w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[12px] text-white/70">
             <Tooltip>
               <TooltipTrigger asChild>
@@ -297,6 +311,11 @@ export function QuickPreview({
             <span className="shrink-0">
               {photo.width} × {photo.height}
             </span>
+            {photo.mediaType === "video" && photo.durationMs != null && (
+              <span className="shrink-0 tabular-nums">
+                {formatVideoDuration(photo.durationMs)}
+              </span>
+            )}
             {dateStr && <span className="shrink-0">{dateStr}</span>}
           </div>
           <div className="mt-2 flex max-w-full flex-wrap items-center justify-center gap-2">
@@ -380,6 +399,68 @@ function PreviewControl({
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
+  );
+}
+
+const VIDEO_PREVIEW_SIZE =
+  "max-h-[min(72dvh,calc(100dvh-10rem))] max-w-[90dvw]";
+
+function QuickVideoPreview({
+  active,
+  photo,
+}: {
+  active: boolean;
+  photo: QuickPreviewPhoto;
+}) {
+  const { t } = useTranslation();
+  const [playing, setPlaying] = useState(false);
+  if (playing && active) {
+    return (
+      <VideoPlayer
+        className={`${VIDEO_PREVIEW_SIZE} h-auto w-auto rounded-lg`}
+        photo={photo}
+      />
+    );
+  }
+  return (
+    <div className="relative grid min-h-0 place-items-center">
+      <QuickVideoCover key={photo.thumbnailPath} photo={photo} />
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            aria-label={t("play")}
+            className="absolute grid size-12 place-items-center rounded-full bg-black/65 text-white hover:bg-black/85 focus-visible:outline-2 focus-visible:outline-white"
+            disabled={!active}
+            onClick={() => setPlaying(true)}
+            type="button"
+          >
+            <Play aria-hidden className="size-5" fill="currentColor" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent>{t("play")}</TooltipContent>
+      </Tooltip>
+    </div>
+  );
+}
+
+function QuickVideoCover({ photo }: { photo: QuickPreviewPhoto }) {
+  const { t } = useTranslation();
+  const [failed, setFailed] = useState(false);
+  const src = toVideoCoverUrl(photo.id, photo.thumbnailPath);
+  return src && !failed ? (
+    <img
+      alt={photo.filename}
+      className={`${VIDEO_PREVIEW_SIZE} h-auto w-auto rounded-lg object-contain`}
+      height={photo.height || 9}
+      onError={() => setFailed(true)}
+      src={src}
+      width={photo.width || 16}
+    />
+  ) : (
+    <div className="flex h-32 w-48 max-w-full items-end justify-center gap-1.5 rounded-lg bg-white/10 pb-3 text-sm text-white/75">
+      <Film aria-hidden className="size-4" />
+      {t("video.video")}
+    </div>
   );
 }
 

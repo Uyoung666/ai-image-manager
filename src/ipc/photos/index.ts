@@ -45,6 +45,7 @@ import {
   setWatermarkSettings,
 } from "./handlers/export";
 import {
+  getPhotoActionScope,
   getPhotoLayoutPrefix,
   getPhotosByIds,
   getPhotoThumbnailVersions,
@@ -165,6 +166,7 @@ import {
 } from "./handlers/tags";
 
 export const photos = {
+  getPhotoActionScope,
   beginRelink,
   beginApplyRelink,
   getLibraryAttention,
