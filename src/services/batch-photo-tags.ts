@@ -82,7 +82,13 @@ export function getBatchTagSummary(ids: number[], db = getDatabase()) {
   const active = db
     .select({ id: photos.id })
     .from(photos)
-    .where(and(inArray(photos.id, ids), isNull(photos.deletedAt)))
+    .where(
+      and(
+        inArray(photos.id, ids),
+        isNull(photos.deletedAt),
+        eq(photos.mediaType, "image")
+      )
+    )
     .all();
   const counts = active.length
     ? db
@@ -134,7 +140,13 @@ export function applyBatchTags(
   const active = db
     .select({ id: photos.id })
     .from(photos)
-    .where(and(inArray(photos.id, input.ids), isNull(photos.deletedAt)))
+    .where(
+      and(
+        inArray(photos.id, input.ids),
+        isNull(photos.deletedAt),
+        eq(photos.mediaType, "image")
+      )
+    )
     .all();
   const revision = revisionFor(db);
   const changes: Change[] = [];

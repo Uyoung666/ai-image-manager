@@ -664,7 +664,11 @@ export const convertPhotos = os
     }
 
     for (const id of input.ids) {
-      const photo = db.select().from(photos).where(eq(photos.id, id)).get();
+      const photo = db
+        .select()
+        .from(photos)
+        .where(and(eq(photos.id, id), eq(photos.mediaType, "image")))
+        .get();
       if (!photo) {
         continue;
       }
@@ -746,6 +750,7 @@ export const backfillMissingThumbnails = os
       .where(
         and(
           inArray(photos.id, uniqueIds),
+          eq(photos.mediaType, "image"),
           isNull(photos.deletedAt),
           eq(photos.metadataRevision, photos.contentRevision),
           isNull(photos.thumbnailPath)

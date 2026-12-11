@@ -35,6 +35,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { PHOTO_ACTION_IMAGE_REQUIRED } from "@/types/media";
 import { DEFAULT_DELIVERY_DISCLOSURE } from "@/types/photo-delivery";
 import { getDateLocale } from "@/utils/date-locale";
 
@@ -158,7 +159,9 @@ export function ShareDialog({ open, onClose, photoIds }: ShareDialogProps) {
       toast.error(
         message === "SHARE_PAGE_TOO_LARGE"
           ? t("sharePageTooLarge")
-          : message || t("shareException")
+          : message === PHOTO_ACTION_IMAGE_REQUIRED
+            ? t("video.onlyImages")
+            : message || t("shareException")
       );
     }
     setLoading(false);

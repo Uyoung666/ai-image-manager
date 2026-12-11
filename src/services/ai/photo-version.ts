@@ -4,6 +4,7 @@ import { getDatabase } from "@/db";
 import { photos } from "@/db/schema";
 
 export const aiSourceReady = and(
+  eq(photos.mediaType, "image"),
   isNull(photos.deletedAt),
   or(
     eq(photos.sourceStatus, "available"),

@@ -26,6 +26,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { PHOTO_ACTION_IMAGE_REQUIRED } from "@/types/media";
 import { DEFAULT_DELIVERY_DISCLOSURE } from "@/types/photo-delivery";
 import { getDateLocale } from "@/utils/date-locale";
 
@@ -144,7 +145,12 @@ export function ExportDialog({ open, onClose, photoIds }: ExportDialogProps) {
           await openFolder(data.path);
         }
       } else {
-        setResult({ error: data.error || t("exportFailed") });
+        setResult({
+          error:
+            data.error === PHOTO_ACTION_IMAGE_REQUIRED
+              ? t("video.onlyImages")
+              : data.error || t("exportFailed"),
+        });
       }
     } catch {
       setResult({ error: t("exportException") });

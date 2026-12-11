@@ -31,6 +31,7 @@ import { SmoothInput } from "@/components/ui/smooth-input";
 import { useScrollPosition } from "@/contexts/ScrollPositionContext";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useModalFocusTrap } from "@/hooks/use-modal-focus-trap";
+import { usePhotoActionScope } from "@/hooks/use-photo-action-scope";
 import { usePhotoDeleteUndo } from "@/hooks/use-photo-delete-undo";
 import { useAlbumDetail } from "@/hooks/useAlbumDetail";
 import {
@@ -116,7 +117,7 @@ function AlbumDetailPage() {
   const [sequenceReturnTarget, setSequenceReturnTarget] =
     useState<PhotoSequenceDetail | null>(null);
   const [renameDialogOpen, setRenameDialogOpen] = useState(false);
-  const [convertDialogOpen, setConvertDialogOpen] = useState(false);
+  const [convertIds, setConvertIds] = useState<number[]>([]);
   const [addToAlbumOpen, setAddToAlbumOpen] = useState(false);
   const [addToAlbumIds, setAddToAlbumIds] = useState<number[]>([]);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
@@ -203,6 +204,8 @@ function AlbumDetailPage() {
   } = usePhotoSelection(routeKey, selectionPhotos, {
     ready: !sequenceView.sequencesLoading,
   });
+  const { scope: photoActions, runPhotoAction } =
+    usePhotoActionScope(selectedIds);
   selectionActionsRef.current = { clearSelection, removeFromSelection };
   const visibleSelectionIds = useMemo(
     () =>
@@ -690,6 +693,7 @@ function AlbumDetailPage() {
         y: e.clientY,
         photoId: id,
         photoPath: path,
+        video: card.dataset.mediaType === "video",
         isBatch,
         selectionCount: isBatch ? selectedIds.size : 1,
         sequenceMemberIds,
@@ -715,8 +719,10 @@ function AlbumDetailPage() {
   }
 
   function handleExportSelected() {
-    setExportIds(Array.from(selectedIds));
-    setExportDialogOpen(true);
+    runPhotoAction((ids) => {
+      setExportIds(ids);
+      setExportDialogOpen(true);
+    });
   }
 
   function handleUploadToCloud(id: number) {
@@ -725,8 +731,10 @@ function AlbumDetailPage() {
   }
 
   function handleUploadSelectedToCloud() {
-    setCloudUploadIds(Array.from(selectedIds));
-    setCloudUploadOpen(true);
+    runPhotoAction((ids) => {
+      setCloudUploadIds(ids);
+      setCloudUploadOpen(true);
+    });
   }
 
   function handleShare(id: number) {
@@ -735,8 +743,10 @@ function AlbumDetailPage() {
   }
 
   function handleShareSelected() {
-    setShareIds(Array.from(selectedIds));
-    setShareDialogOpen(true);
+    runPhotoAction((ids) => {
+      setShareIds(ids);
+      setShareDialogOpen(true);
+    });
   }
 
   async function handleRenameSelected(pattern: string) {
@@ -776,10 +786,9 @@ function AlbumDetailPage() {
     maxWidth: number;
     outputDir: string;
   }) {
-    const ids = Array.from(selectedIds);
     try {
       const result = await ipc.client.photos.convertPhotos({
-        ids,
+        ids: convertIds,
         format: options.format,
         quality: options.quality,
         maxWidth: options.maxWidth || undefined,
@@ -844,9 +853,7 @@ function AlbumDetailPage() {
 
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === "C") {
         e.preventDefault();
-        if (selectedIds.size > 0) {
-          setConvertDialogOpen(true);
-        }
+        runPhotoAction(setConvertIds);
         return;
       }
 
@@ -859,8 +866,8 @@ function AlbumDetailPage() {
           setRenameDialogOpen(false);
           return;
         }
-        if (convertDialogOpen) {
-          setConvertDialogOpen(false);
+        if (convertIds.length > 0) {
+          setConvertIds([]);
           return;
         }
         if (sequenceView.selectedSequence) {
@@ -947,7 +954,8 @@ function AlbumDetailPage() {
     selectionPhotos,
     selectedIds,
     renameDialogOpen,
-    convertDialogOpen,
+    convertIds,
+    runPhotoAction,
     quickPreviewIndex,
     detailPhoto,
     handleClearSelection,
@@ -1229,24 +1237,31 @@ function AlbumDetailPage() {
                 (id) => selectionPhotos.find((p) => p.id === id)?.isFavorite
               )
             }
+            cullEligibleCount={photoActions?.cullIds.length ?? 0}
             onAddToAlbum={() => {
               setAddToAlbumIds(Array.from(selectedIds));
               setAddToAlbumOpen(true);
             }}
             onClearSelection={handleClearSelection}
-            onConvert={() => setConvertDialogOpen(true)}
+            onConvert={
+              photoActions?.imageIds.length
+                ? () => runPhotoAction(setConvertIds)
+                : undefined
+            }
             onDelete={handleDeleteSelected}
-            onExport={handleExportSelected}
+            onExport={
+              photoActions?.imageIds.length ? handleExportSelected : undefined
+            }
             onRename={() => setRenameDialogOpen(true)}
             onSelectAll={selectAllVisible}
-            onShare={handleShareSelected}
-            onStartCull={() => {
-              const ids = Array.from(selectedIds);
-              if (ids.length < 2) {
-                return;
-              }
-              setCullPhotoIds(ids);
-            }}
+            onShare={
+              photoActions?.imageIds.length ? handleShareSelected : undefined
+            }
+            onStartCull={
+              photoActions?.cullIds.length
+                ? () => runPhotoAction(setCullPhotoIds, "cullIds")
+                : undefined
+            }
             onToggleFavorite={() => {
               const ids = [...selectedIds];
               const allFav = ids.every(
@@ -1291,13 +1306,18 @@ function AlbumDetailPage() {
                 );
               });
             }}
-            onUploadToCloud={handleUploadSelectedToCloud}
+            onUploadToCloud={
+              photoActions?.imageIds.length
+                ? handleUploadSelectedToCloud
+                : undefined
+            }
             selectedCount={selectedIds.size}
-            selectedIds={Array.from(selectedIds)}
+            selectedIds={photoActions?.imageIds}
             selectionScopeLabel={t("selectResultPhotos", {
               count: visibleSelectionIds.length,
             })}
             selectionTotal={visibleSelectionIds.length}
+            skippedVideoCount={photoActions?.videoCount}
           />
         </div>
         {(sequenceView.selectedSequence || detailPhoto) && (
@@ -1466,7 +1486,15 @@ function AlbumDetailPage() {
       )}
 
       <PhotoContextMenu
-        menu={ctxMenu}
+        menu={
+          ctxMenu.isBatch
+            ? {
+                ...ctxMenu,
+                imageCount: photoActions?.imageIds.length ?? 0,
+                videoCount: photoActions?.videoCount,
+              }
+            : ctxMenu
+        }
         onAddToAlbum={handleAddToAlbum}
         onBatchAddToAlbum={() => {
           setAddToAlbumIds(Array.from(selectedIds));
@@ -1559,10 +1587,10 @@ function AlbumDetailPage() {
       />
 
       <FormatConvertDialog
-        onClose={() => setConvertDialogOpen(false)}
+        onClose={() => setConvertIds([])}
         onConvert={handleConvertSelected}
-        open={convertDialogOpen}
-        photoCount={selectedIds.size}
+        open={convertIds.length > 0}
+        photoCount={convertIds.length}
       />
 
       <CloudUploadDialog
@@ -1621,7 +1649,7 @@ function AlbumDetailPage() {
             params: { sessionId: String(sessionId) },
           });
         }}
-        open={cullPhotoIds.length >= 2}
+        open={cullPhotoIds.length > 0}
         photoIds={cullPhotoIds}
       />
     </div>

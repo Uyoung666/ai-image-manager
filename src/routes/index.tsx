@@ -60,6 +60,7 @@ import { useHomeSequenceQuery } from "@/features/home/use-home-sequence-query";
 import { useGlobalAiStatus } from "@/hooks/use-global-ai-status";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useModalFocusTrap } from "@/hooks/use-modal-focus-trap";
+import { usePhotoActionScope } from "@/hooks/use-photo-action-scope";
 import { useAiStatus } from "@/hooks/useAiStatus";
 import { useFolders } from "@/hooks/useFolders";
 import { useGalleryModeTransition } from "@/hooks/useGalleryModeTransition";
@@ -1348,11 +1349,13 @@ function HomePage() {
       sequenceViewReady && !tagBrowseRefreshing && !gallerySnapshot.retaining,
     photosIsPlaceholder,
   });
+  const { scope: photoActions, runPhotoAction } =
+    usePhotoActionScope(selectedIds);
   const {
     renameDialogOpen,
     setRenameDialogOpen,
-    convertDialogOpen,
-    setConvertDialogOpen,
+    convertIds,
+    setConvertIds,
     addToAlbumOpen,
     setAddToAlbumOpen,
     addToAlbumIds,
@@ -1394,6 +1397,7 @@ function HomePage() {
     isSearching,
     markRouteDirty,
     removeFromSelection,
+    runPhotoAction,
     setSearchResults,
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -2265,6 +2269,7 @@ function HomePage() {
         y: e.clientY,
         photoId: id,
         photoPath: path,
+        video: card.dataset.mediaType === "video",
         isBatch,
         selectionCount: isBatch ? selectedIds.size : 1,
         sequenceMemberIds,
@@ -2327,9 +2332,7 @@ function HomePage() {
 
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === "C") {
         e.preventDefault();
-        if (selectedIds.size > 0) {
-          setConvertDialogOpen(true);
-        }
+        runPhotoAction(setConvertIds);
         return;
       }
 
@@ -2342,8 +2345,8 @@ function HomePage() {
           setRenameDialogOpen(false);
           return;
         }
-        if (convertDialogOpen) {
-          setConvertDialogOpen(false);
+        if (convertIds.length > 0) {
+          setConvertIds([]);
           return;
         }
         if (selectedSequence || sequenceDetailsLoading) {
@@ -2395,7 +2398,7 @@ function HomePage() {
     selectionPhotos,
     selectedIds,
     renameDialogOpen,
-    convertDialogOpen,
+    convertIds,
     quickPreviewIndex,
     previewPhotos,
     handleBatchToggleFavorite,
@@ -2406,7 +2409,8 @@ function HomePage() {
     handleClearSelection,
     setSequenceReturnTarget,
     setRenameDialogOpen,
-    setConvertDialogOpen,
+    setConvertIds,
+    runPhotoAction,
   ]);
 
   const marqueeJustCompleted = useRef(false);
@@ -2736,28 +2740,43 @@ function HomePage() {
               <SelectionActionBar
                 allFavorite={sequenceSelection.allFavorite}
                 bottomOffset={showAiTaskStatus ? 44 : 16}
+                cullEligibleCount={photoActions?.cullIds.length ?? 0}
                 onAddToAlbum={() => {
                   setAddToAlbumIds(Array.from(selectedIds));
                   setAddToAlbumOpen(true);
                 }}
                 onClearSelection={handleClearSelection}
-                onConvert={() => setConvertDialogOpen(true)}
+                onConvert={
+                  photoActions?.imageIds.length
+                    ? () => runPhotoAction(setConvertIds)
+                    : undefined
+                }
                 onDelete={handleDeleteSelected}
-                onExport={handleExportSelected}
+                onExport={
+                  photoActions?.imageIds.length
+                    ? handleExportSelected
+                    : undefined
+                }
                 onRename={() => setRenameDialogOpen(true)}
                 onSelectAll={selectAllVisible}
-                onShare={handleShareSelected}
-                onStartCull={() => {
-                  const ids = Array.from(selectedIds);
-                  if (ids.length < 2) {
-                    return;
-                  }
-                  setCullPhotoIds(ids);
-                }}
+                onShare={
+                  photoActions?.imageIds.length
+                    ? handleShareSelected
+                    : undefined
+                }
+                onStartCull={
+                  photoActions?.cullIds.length
+                    ? () => runPhotoAction(setCullPhotoIds, "cullIds")
+                    : undefined
+                }
                 onToggleFavorite={handleBatchToggleFavorite}
-                onUploadToCloud={handleUploadSelectedToCloud}
+                onUploadToCloud={
+                  photoActions?.imageIds.length
+                    ? handleUploadSelectedToCloud
+                    : undefined
+                }
                 selectedCount={selectedIds.size}
-                selectedIds={Array.from(selectedIds)}
+                selectedIds={photoActions?.imageIds}
                 selectionScopeLabel={t(
                   displayedSequenceMode === "sequences"
                     ? "selectAllSequenceFrames"
@@ -2765,6 +2784,7 @@ function HomePage() {
                   { count: visibleSelectionIds.length }
                 )}
                 selectionTotal={visibleSelectionIds.length}
+                skippedVideoCount={photoActions?.videoCount}
               />
             </div>
             {(detailPhoto || selectedSequence || sequenceDetailsLoading) && (
@@ -2993,7 +3013,15 @@ function HomePage() {
         />
       )}
       <PhotoContextMenu
-        menu={ctxMenu}
+        menu={
+          ctxMenu.isBatch
+            ? {
+                ...ctxMenu,
+                imageCount: photoActions?.imageIds.length ?? 0,
+                videoCount: photoActions?.videoCount,
+              }
+            : ctxMenu
+        }
         onAddToAlbum={handleAddToAlbum}
         onBatchAddToAlbum={() => {
           setAddToAlbumIds(Array.from(selectedIds));
@@ -3027,11 +3055,11 @@ function HomePage() {
         }}
         convert={{
           onClose: () => {
-            setConvertDialogOpen(false);
+            setConvertIds([]);
           },
           onConvert: handleConvertSelected,
-          open: convertDialogOpen,
-          photoCount: selectedIds.size,
+          open: convertIds.length > 0,
+          photoCount: convertIds.length,
         }}
         cull={{
           onClose: () => setCullPhotoIds([]),
@@ -3043,7 +3071,7 @@ function HomePage() {
               params: { sessionId: String(sessionId) },
             });
           },
-          open: cullPhotoIds.length >= 2,
+          open: cullPhotoIds.length > 0,
           photoIds: cullPhotoIds,
         }}
         deletePhotos={{

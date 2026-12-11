@@ -36,6 +36,7 @@ export async function runColorMigration(
       .run();
   }
   const eligible = and(
+    eq(photos.mediaType, "image"),
     isNull(photos.deletedAt),
     isNull(photos.dominantColors),
     eq(photos.metadataRevision, photos.contentRevision)

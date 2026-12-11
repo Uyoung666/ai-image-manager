@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { getDatabase } from "@/db";
 import { exifData, photos, photoTags, tags } from "@/db/schema";
+import { PHOTO_ACTION_IMAGE_REQUIRED } from "@/types/media";
 import type { DeliveryDisclosure } from "@/types/photo-delivery";
 
 export type DeliveryPhoto = typeof photos.$inferSelect;
@@ -21,6 +22,9 @@ export function* deliveryPhotos(ids: number[]): Generator<DeliveryPhoto> {
       const photo = byId.get(id);
       if (!photo) {
         throw new Error(`Photo #${id} is no longer in the library`);
+      }
+      if (photo.mediaType === "video") {
+        throw new Error(PHOTO_ACTION_IMAGE_REQUIRED);
       }
       yield photo;
     }

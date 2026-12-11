@@ -260,6 +260,7 @@ export const startFaceDetection = os
         and(
           inArray(photos.folderId, scopeFolderIds),
           eq(photos.isFaceProcessed, false),
+          eq(photos.mediaType, "image"),
           isNull(photos.deletedAt)
         )
       )

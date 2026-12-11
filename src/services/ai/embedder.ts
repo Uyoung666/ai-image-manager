@@ -398,6 +398,7 @@ async function runEmbedding(
     const totalRow = db
       .select({ count: sql<number>`count(*)` })
       .from(photos)
+      .where(eq(photos.mediaType, "image"))
       .get();
 
     const totalPhotos: number = totalRow?.count ?? 0;
@@ -418,7 +419,7 @@ async function runEmbedding(
     const nonDeletedRow = db
       .select({ count: sql<number>`count(*)` })
       .from(photos)
-      .where(sql`${photos.deletedAt} IS NULL`)
+      .where(sql`${photos.deletedAt} IS NULL AND ${photos.mediaType} = 'image'`)
       .get();
     const nonDeletedCount: number = nonDeletedRow?.count ?? 0;
 

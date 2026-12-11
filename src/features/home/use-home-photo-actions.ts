@@ -13,6 +13,7 @@ interface Options {
   markRouteDirty: (key: string) => void;
   removeFromSelection: (ids: number[]) => void;
   routeKey: string;
+  runPhotoAction: (action: (ids: number[]) => void) => void;
   selectedIds: Set<number>;
   setSearchResults: Dispatch<SetStateAction<Photo[] | null>>;
 }
@@ -22,6 +23,7 @@ export function useHomePhotoActions({
   isSearching,
   markRouteDirty,
   removeFromSelection,
+  runPhotoAction,
   setSearchResults,
 }: Options) {
   const { t } = useTranslation();
@@ -29,7 +31,7 @@ export function useHomePhotoActions({
 
   const [renameDialogOpen, setRenameDialogOpen] = useState(false);
 
-  const [convertDialogOpen, setConvertDialogOpen] = useState(false);
+  const [convertIds, setConvertIds] = useState<number[]>([]);
 
   const [addToAlbumOpen, setAddToAlbumOpen] = useState(false);
 
@@ -83,8 +85,10 @@ export function useHomePhotoActions({
   }
 
   function handleExportSelected() {
-    setExportIds(Array.from(selectedIds));
-    setExportDialogOpen(true);
+    runPhotoAction((ids) => {
+      setExportIds(ids);
+      setExportDialogOpen(true);
+    });
   }
 
   function handleUploadToCloud(id: number) {
@@ -93,8 +97,10 @@ export function useHomePhotoActions({
   }
 
   function handleUploadSelectedToCloud() {
-    setCloudUploadIds(Array.from(selectedIds));
-    setCloudUploadOpen(true);
+    runPhotoAction((ids) => {
+      setCloudUploadIds(ids);
+      setCloudUploadOpen(true);
+    });
   }
 
   function handleShare(id: number) {
@@ -103,8 +109,10 @@ export function useHomePhotoActions({
   }
 
   function handleShareSelected() {
-    setShareIds(Array.from(selectedIds));
-    setShareDialogOpen(true);
+    runPhotoAction((ids) => {
+      setShareIds(ids);
+      setShareDialogOpen(true);
+    });
   }
 
   function handleDeleteSelected() {
@@ -186,10 +194,9 @@ export function useHomePhotoActions({
     maxWidth: number;
     outputDir: string;
   }) {
-    const ids = Array.from(selectedIds);
     try {
       const result = await photoOperationActions.convertPhotos({
-        ids,
+        ids: convertIds,
         format: options.format,
         quality: options.quality,
         maxWidth: options.maxWidth || undefined,
@@ -206,8 +213,8 @@ export function useHomePhotoActions({
   return {
     renameDialogOpen,
     setRenameDialogOpen,
-    convertDialogOpen,
-    setConvertDialogOpen,
+    convertIds,
+    setConvertIds,
     addToAlbumOpen,
     setAddToAlbumOpen,
     addToAlbumIds,

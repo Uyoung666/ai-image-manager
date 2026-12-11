@@ -30,6 +30,49 @@ describe("PhotoContextMenu", () => {
     });
   });
 
+  it("offers photo-only actions for the photo subset of a mixed selection", () => {
+    const exportSelected = vi.fn();
+    const menu = {
+      imageCount: 2,
+      isBatch: true,
+      open: true,
+      photoId: 1,
+      photoPath: "C:/photos/clip.mp4",
+      selectionCount: 3,
+      video: true,
+      videoCount: 1,
+      x: 10,
+      y: 10,
+    };
+    const props = {
+      onAddToAlbum: vi.fn(),
+      onBatchExport: exportSelected,
+      onClose: vi.fn(),
+      onDelete: vi.fn(),
+      onExport: vi.fn(),
+      onOpenExplorer: vi.fn(),
+    };
+    const { rerender } = render(<PhotoContextMenu {...props} menu={menu} />);
+    expect(translate).toHaveBeenCalledWith("video.photoSelection", {
+      count: 2,
+      videos: 1,
+    });
+    const action = screen.getByRole("menuitem", { name: EXPORT_PHOTO_LABEL });
+    expect(action).toHaveTextContent("exportPhoto (2)");
+    fireEvent.click(action);
+    expect(exportSelected).toHaveBeenCalledOnce();
+
+    rerender(
+      <PhotoContextMenu
+        {...props}
+        menu={{ ...menu, videoCount: 3, imageCount: 0 }}
+      />
+    );
+    expect(
+      screen.queryByRole("menuitem", { name: EXPORT_PHOTO_LABEL })
+    ).toBeNull();
+  });
+
   it("routes deletion of a folded sequence to the whole scoped group", () => {
     const onDelete = vi.fn();
     const onDeleteSequenceGroup = vi.fn();

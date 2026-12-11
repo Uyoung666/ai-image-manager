@@ -1,5 +1,5 @@
 import path from "node:path";
-import { isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { getDatabase } from "@/db";
 import { photos } from "@/db/schema";
 import { getDataPath } from "@/utils/data-path";
@@ -228,7 +228,7 @@ function getReadinessCounts() {
       completed: sql<number>`count(case when ${photos.isAiProcessed} = 1 and ${photos.embeddingRevision} = ${photos.contentRevision} then 1 end)`,
     })
     .from(photos)
-    .where(isNull(photos.deletedAt))
+    .where(and(isNull(photos.deletedAt), eq(photos.mediaType, "image")))
     .get();
 }
 

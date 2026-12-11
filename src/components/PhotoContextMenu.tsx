@@ -11,6 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { openLibraryVideo } from "@/actions/shell";
 import { Album } from "@/components/icons/album";
 import { CloudUpload } from "@/components/icons/cloud-upload";
 import { Copy } from "@/components/icons/copy";
@@ -23,12 +24,15 @@ import { Share2 } from "@/components/icons/share-2";
 import { Trash2 } from "@/components/icons/trash-2";
 
 interface MenuState {
+  imageCount?: number;
   isBatch: boolean;
   open: boolean;
   photoId: number | null;
   photoPath: string | null;
   selectionCount: number;
   sequenceMemberIds?: number[];
+  video?: boolean;
+  videoCount?: number;
   x: number;
   y: number;
 }
@@ -256,6 +260,9 @@ export function PhotoContextMenu({
     return null;
   }
 
+  const imageCount = menu.isBatch
+    ? (menu.imageCount ?? menu.selectionCount - (menu.videoCount ?? 0))
+    : Number(!menu.video);
   let deleteLabel = t("deletePhoto");
   if (menu.sequenceMemberIds) {
     deleteLabel = t("sequenceDeleteWhole", {
@@ -318,35 +325,58 @@ export function PhotoContextMenu({
           {t("copyPath")}
         </button>
       </IconMotionTrigger>
-      <IconMotionTrigger asChild disabled={!menu.photoPath}>
+      {menu.video && !menu.isBatch && (
         <button
-          className="flex w-full cursor-pointer items-center gap-2.5 rounded-[4px] px-3 py-1.5 text-[13px] text-foreground hover:bg-foreground/10 disabled:text-muted-foreground/50 disabled:hover:bg-transparent"
-          data-press-feedback="row"
-          disabled={!menu.photoPath}
-          onClick={async () => {
-            if (menu.photoPath) {
-              try {
-                const ok = await window.electronAPI?.copyImageToClipboard?.(
-                  menu.photoPath
-                );
-                if (ok) {
-                  toast.success(t("imageCopiedToClipboard"));
-                } else {
-                  toast.error(t("copyFailed"));
-                }
-              } catch {
-                toast.error(t("copyFailed"));
-              }
+          className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-left text-[13px] hover:bg-foreground/10"
+          onClick={() => {
+            if (menu.photoId) {
+              openLibraryVideo(menu.photoId)
+                .then(({ ok }) => {
+                  if (!ok) {
+                    toast.error(t("video.openFailed"));
+                  }
+                })
+                .catch(() => toast.error(t("video.openFailed")));
             }
             closeMenu();
           }}
           role="menuitem"
           type="button"
         >
-          <Image className="h-3.5 w-3.5 flex-shrink-0" />
-          {t("copyImage")}
+          {t("video.openExternal")}
         </button>
-      </IconMotionTrigger>
+      )}
+      {!(menu.video || menu.videoCount) && (
+        <IconMotionTrigger asChild disabled={!menu.photoPath}>
+          <button
+            className="flex w-full cursor-pointer items-center gap-2.5 rounded-[4px] px-3 py-1.5 text-[13px] text-foreground hover:bg-foreground/10 disabled:text-muted-foreground/50 disabled:hover:bg-transparent"
+            data-press-feedback="row"
+            disabled={!menu.photoPath}
+            onClick={async () => {
+              if (menu.photoPath) {
+                try {
+                  const ok = await window.electronAPI?.copyImageToClipboard?.(
+                    menu.photoPath
+                  );
+                  if (ok) {
+                    toast.success(t("imageCopiedToClipboard"));
+                  } else {
+                    toast.error(t("copyFailed"));
+                  }
+                } catch {
+                  toast.error(t("copyFailed"));
+                }
+              }
+              closeMenu();
+            }}
+            role="menuitem"
+            type="button"
+          >
+            <Image className="h-3.5 w-3.5 flex-shrink-0" />
+            {t("copyImage")}
+          </button>
+        </IconMotionTrigger>
+      )}
       {onToggleFavorite && (
         <IconMotionTrigger
           asChild
@@ -473,89 +503,101 @@ export function PhotoContextMenu({
           </button>
         </IconMotionTrigger>
       )}
-      <IconMotionTrigger
-        asChild
-        disabled={menu.photoId === null && !menu.isBatch}
-      >
-        <button
-          className="flex w-full cursor-pointer items-center gap-2.5 rounded-[4px] px-3 py-1.5 text-[13px] text-foreground hover:bg-foreground/10 disabled:text-muted-foreground/50 disabled:hover:bg-transparent"
-          data-press-feedback="row"
-          disabled={menu.photoId === null && !menu.isBatch}
-          onClick={() => {
-            if (menu.isBatch && onBatchExport) {
-              onBatchExport();
-            } else if (menu.photoId !== null) {
-              onExport(menu.photoId);
-            }
-            closeMenu();
-          }}
-          role="menuitem"
-          type="button"
-        >
-          <Download className="h-3.5 w-3.5 flex-shrink-0" />
-          <span className="flex-1 text-left">
-            {menu.isBatch
-              ? `${t("exportPhoto")} (${menu.selectionCount})`
-              : t("exportPhoto")}
-          </span>
-          <span className="ml-2 rounded-[3px] border border-border bg-secondary px-1 py-0.5 font-medium text-[10px] text-muted-foreground/60">
-            Ctrl+Shift+E
-          </span>
-        </button>
-      </IconMotionTrigger>
-      {onUploadToCloud && (
-        <IconMotionTrigger
-          asChild
-          disabled={menu.photoId === null && !menu.isBatch}
-        >
-          <button
-            className="flex w-full cursor-pointer items-center gap-2.5 rounded-[4px] px-3 py-1.5 text-[13px] text-foreground hover:bg-foreground/10 disabled:text-muted-foreground/50 disabled:hover:bg-transparent"
-            data-press-feedback="row"
-            disabled={menu.photoId === null && !menu.isBatch}
-            onClick={() => {
-              if (menu.isBatch && onBatchUploadToCloud) {
-                onBatchUploadToCloud();
-              } else if (menu.photoId !== null) {
-                onUploadToCloud(menu.photoId);
-              }
-              closeMenu();
-            }}
-            role="menuitem"
-            type="button"
-          >
-            <CloudUpload className="h-3.5 w-3.5 flex-shrink-0" />
-            {menu.isBatch
-              ? `${t("cloudUploadTitle")} (${menu.selectionCount})`
-              : t("cloudUploadTitle")}
-          </button>
-        </IconMotionTrigger>
+      {menu.isBatch && Boolean(menu.videoCount) && imageCount > 0 && (
+        <p className="px-3 py-1.5 text-muted-foreground text-xs">
+          {t("video.photoSelection", {
+            count: imageCount,
+            videos: menu.videoCount,
+          })}
+        </p>
       )}
-      {onShare && (
-        <IconMotionTrigger
-          asChild
-          disabled={menu.photoId === null && !menu.isBatch}
-        >
-          <button
-            className="flex w-full cursor-pointer items-center gap-2.5 rounded-[4px] px-3 py-1.5 text-[13px] text-foreground hover:bg-foreground/10 disabled:text-muted-foreground/50 disabled:hover:bg-transparent"
-            data-press-feedback="row"
+      {imageCount > 0 && (
+        <>
+          <IconMotionTrigger
+            asChild
             disabled={menu.photoId === null && !menu.isBatch}
-            onClick={() => {
-              if (menu.isBatch && onBatchShare) {
-                onBatchShare();
-              } else if (menu.photoId !== null) {
-                onShare(menu.photoId);
-              }
-              closeMenu();
-            }}
-            role="menuitem"
-            type="button"
           >
-            <Share2 className="h-3.5 w-3.5 flex-shrink-0" />
-            {menu.isBatch
-              ? `${t("generateSharePage")} (${menu.selectionCount})`
-              : t("generateSharePage")}
-          </button>
-        </IconMotionTrigger>
+            <button
+              className="flex w-full cursor-pointer items-center gap-2.5 rounded-[4px] px-3 py-1.5 text-[13px] text-foreground hover:bg-foreground/10 disabled:text-muted-foreground/50 disabled:hover:bg-transparent"
+              data-press-feedback="row"
+              disabled={menu.photoId === null && !menu.isBatch}
+              onClick={() => {
+                if (menu.isBatch && onBatchExport) {
+                  onBatchExport();
+                } else if (menu.photoId !== null) {
+                  onExport(menu.photoId);
+                }
+                closeMenu();
+              }}
+              role="menuitem"
+              type="button"
+            >
+              <Download className="h-3.5 w-3.5 flex-shrink-0" />
+              <span className="flex-1 text-left">
+                {menu.isBatch
+                  ? `${t("exportPhoto")} (${imageCount})`
+                  : t("exportPhoto")}
+              </span>
+              <span className="ml-2 rounded-[3px] border border-border bg-secondary px-1 py-0.5 font-medium text-[10px] text-muted-foreground/60">
+                Ctrl+Shift+E
+              </span>
+            </button>
+          </IconMotionTrigger>
+          {onUploadToCloud && (
+            <IconMotionTrigger
+              asChild
+              disabled={menu.photoId === null && !menu.isBatch}
+            >
+              <button
+                className="flex w-full cursor-pointer items-center gap-2.5 rounded-[4px] px-3 py-1.5 text-[13px] text-foreground hover:bg-foreground/10 disabled:text-muted-foreground/50 disabled:hover:bg-transparent"
+                data-press-feedback="row"
+                disabled={menu.photoId === null && !menu.isBatch}
+                onClick={() => {
+                  if (menu.isBatch && onBatchUploadToCloud) {
+                    onBatchUploadToCloud();
+                  } else if (menu.photoId !== null) {
+                    onUploadToCloud(menu.photoId);
+                  }
+                  closeMenu();
+                }}
+                role="menuitem"
+                type="button"
+              >
+                <CloudUpload className="h-3.5 w-3.5 flex-shrink-0" />
+                {menu.isBatch
+                  ? `${t("cloudUploadTitle")} (${imageCount})`
+                  : t("cloudUploadTitle")}
+              </button>
+            </IconMotionTrigger>
+          )}
+          {onShare && (
+            <IconMotionTrigger
+              asChild
+              disabled={menu.photoId === null && !menu.isBatch}
+            >
+              <button
+                className="flex w-full cursor-pointer items-center gap-2.5 rounded-[4px] px-3 py-1.5 text-[13px] text-foreground hover:bg-foreground/10 disabled:text-muted-foreground/50 disabled:hover:bg-transparent"
+                data-press-feedback="row"
+                disabled={menu.photoId === null && !menu.isBatch}
+                onClick={() => {
+                  if (menu.isBatch && onBatchShare) {
+                    onBatchShare();
+                  } else if (menu.photoId !== null) {
+                    onShare(menu.photoId);
+                  }
+                  closeMenu();
+                }}
+                role="menuitem"
+                type="button"
+              >
+                <Share2 className="h-3.5 w-3.5 flex-shrink-0" />
+                {menu.isBatch
+                  ? `${t("generateSharePage")} (${imageCount})`
+                  : t("generateSharePage")}
+              </button>
+            </IconMotionTrigger>
+          )}
+        </>
       )}
       <div className="my-1 h-px bg-border" />
       <IconMotionTrigger

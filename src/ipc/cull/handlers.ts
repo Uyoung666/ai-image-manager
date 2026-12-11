@@ -175,7 +175,7 @@ function loadActivePhotoIds(ids: number[]): number[] {
   return result;
 }
 
-const cullPhotoFormat = sql`lower(${photos.filename}) NOT LIKE '%.gif'`;
+const cullPhotoFormat = sql`${photos.mediaType} = 'image' AND lower(${photos.filename}) NOT LIKE '%.gif'`;
 
 function syncKeptWithFavorites(): boolean {
   return getSetting("cull.syncKeptWithFavorites") !== "false";

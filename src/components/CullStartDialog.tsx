@@ -48,7 +48,8 @@ export function CullStartDialog({
 }: CullStartDialogProps) {
   const { t } = useTranslation();
   const [name, setName] = useState(defaultName);
-  const [mode, setMode] = useState<"duel" | "curate">("duel");
+  const [preferredMode, setMode] = useState<"duel" | "curate">("duel");
+  const mode = photoIds.length === 1 ? "curate" : preferredMode;
   const [pkMode, setPkMode] = useState<"quick" | "standard" | "fine">(
     "standard"
   );
@@ -130,11 +131,12 @@ export function CullStartDialog({
           <div className="grid grid-cols-2 gap-2 max-[420px]:grid-cols-1">
             {(["duel", "curate"] as const).map((value) => (
               <button
-                className={`flex min-w-0 items-center justify-center gap-2 rounded-[6px] border px-3 py-2 text-center text-[12px] ${
+                className={`flex min-w-0 items-center justify-center gap-2 rounded-[6px] border px-3 py-2 text-center text-[12px] disabled:opacity-50 ${
                   mode === value
                     ? "border-primary/40 bg-primary/10 text-primary"
                     : "border-border text-muted-foreground"
                 }`}
+                disabled={value === "duel" && photoIds.length === 1}
                 key={value}
                 onClick={() => setMode(value)}
                 type="button"

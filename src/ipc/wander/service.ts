@@ -91,7 +91,7 @@ export function chooseWanderMode(
 }
 
 function validPhotoSql() {
-  return sql`${photos.deletedAt} IS NULL AND ${photos.width} > 0 AND ${photos.height} > 0`;
+  return sql`${photos.mediaType} = 'image' AND ${photos.deletedAt} IS NULL AND ${photos.width} > 0 AND ${photos.height} > 0`;
 }
 
 function normalizePhotos(rows: Record<string, unknown>[]): WanderPhoto[] {
@@ -170,7 +170,7 @@ export function curateTimeCapsule(): CuratedResult {
            COUNT(*) AS photoCount
     FROM photos p
     LEFT JOIN exif_data e ON e.photo_id = p.id
-    WHERE p.deleted_at IS NULL
+    WHERE p.media_type = 'image' AND p.deleted_at IS NULL
       AND p.width > 0
       AND p.height > 0
       AND COALESCE(e.date_taken, p.file_date) IS NOT NULL

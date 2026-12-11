@@ -675,7 +675,7 @@ function loadSequenceCandidates(db: Database, folderId?: number) {
   const unavailableIds = [
     ...new Set([...excludedIds, ...lockedSequencePhotoIds]),
   ];
-  const conditions = [isNull(photos.deletedAt)];
+  const conditions = [isNull(photos.deletedAt), eq(photos.mediaType, "image")];
   if (folderId != null) {
     conditions.push(
       inArray(photos.folderId, getSequenceFolderIds(db, folderId) ?? [folderId])

@@ -19,7 +19,7 @@ export const suggestTags = os.input(IdSchema).handler(async ({ input }) => {
   const photo = db
     .select({ isAiProcessed: photos.isAiProcessed, path: photos.path })
     .from(photos)
-    .where(eq(photos.id, input.id))
+    .where(and(eq(photos.id, input.id), eq(photos.mediaType, "image")))
     .get();
   if (!photo) {
     return { photoId: input.id, suggestions: [] };
@@ -63,7 +63,7 @@ export const getPhotoTagAnalysisStatus = os
     const photo = db
       .select({ isAiProcessed: photos.isAiProcessed })
       .from(photos)
-      .where(eq(photos.id, input.id))
+      .where(and(eq(photos.id, input.id), eq(photos.mediaType, "image")))
       .get();
     if (!photo) {
       return { state: "unavailable" as const };
@@ -246,6 +246,20 @@ export const setPhotoTag = os
   .input(z.object({ photoId: z.number(), tagId: z.number() }))
   .handler(({ input }) => {
     const db = getDatabase();
+    const photo = db
+      .select({ id: photos.id })
+      .from(photos)
+      .where(
+        and(
+          eq(photos.id, input.photoId),
+          eq(photos.mediaType, "image"),
+          isNull(photos.deletedAt)
+        )
+      )
+      .get();
+    if (!photo) {
+      return { ok: false };
+    }
     db.insert(photoTags)
       .values({
         photoId: input.photoId,

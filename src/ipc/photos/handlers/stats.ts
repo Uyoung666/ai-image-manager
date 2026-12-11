@@ -285,6 +285,7 @@ const dashboardRangeSchema = z.object({
 
 function dashboardPhotoWhere(range: DashboardRangeInput) {
   return and(
+    eq(photos.mediaType, "image"),
     isNull(photos.deletedAt),
     range.from === undefined ? undefined : gte(exifData.dateTaken, range.from),
     range.toExclusive === undefined
@@ -369,7 +370,13 @@ function computeDashboardColors(range: DashboardRangeInput = {}) {
     : db
         .select({ path: photos.path, thumbnailPath: photos.thumbnailPath })
         .from(photos)
-        .where(and(isNull(photos.deletedAt), isNotNull(photos.thumbnailPath)))
+        .where(
+          and(
+            isNull(photos.deletedAt),
+            eq(photos.mediaType, "image"),
+            isNotNull(photos.thumbnailPath)
+          )
+        )
         .orderBy(sql`random()`)
         .limit(200)
         .all();
@@ -498,7 +505,7 @@ export const getStats = os
       : db
           .select(countSelection)
           .from(photos)
-          .where(isNull(photos.deletedAt))
+          .where(and(isNull(photos.deletedAt), eq(photos.mediaType, "image")))
           .get();
     const totalPhotos = photoCounts?.total ?? 0;
     const aiProcessed = photoCounts?.aiProcessed ?? 0;
@@ -1121,7 +1128,7 @@ function currentPhotoRevision(db: ReturnType<typeof getDatabase>): string {
     db
       .select()
       .from(photos)
-      .where(isNull(photos.deletedAt))
+      .where(and(isNull(photos.deletedAt), eq(photos.mediaType, "image")))
       .all()
       .filter((photo) => !sequenceIds.has(photo.id))
   );
@@ -1642,7 +1649,7 @@ async function scanDuplicates(
       thumbnailPath: photos.thumbnailPath,
     })
     .from(photos)
-    .where(isNull(photos.deletedAt))
+    .where(and(isNull(photos.deletedAt), eq(photos.mediaType, "image")))
     // Burst/timelapse photos are managed by the sequence workflow, not duplicate cleanup.
     .all()
     .filter((photo) => !sequenceByPhoto.has(photo.id));

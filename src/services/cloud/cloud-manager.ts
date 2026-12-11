@@ -5,6 +5,7 @@ import { getDatabase } from "@/db";
 import { cloudConfigs, cloudSyncLog, photos } from "@/db/schema";
 import { decrypt, encrypt, needsMigration } from "@/services/credential-vault";
 import { assertLibraryFileReady } from "@/services/library-file-guard";
+import { PHOTO_ACTION_IMAGE_REQUIRED } from "@/types/media";
 import type { CloudProvider, CloudProviderType } from "./abstract-provider";
 import { s3Provider } from "./s3-provider";
 import { webdavProvider } from "./webdav-provider";
@@ -60,6 +61,9 @@ export async function uploadPhoto(
   const photo = db.select().from(photos).where(eq(photos.id, photoId)).get();
   if (!photo) {
     throw new Error("照片不存在");
+  }
+  if (photo.mediaType === "video") {
+    throw new Error(PHOTO_ACTION_IMAGE_REQUIRED);
   }
 
   const cfg = db

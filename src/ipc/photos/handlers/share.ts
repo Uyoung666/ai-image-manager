@@ -7,6 +7,7 @@ import type { CloudProviderType } from "@/services/cloud/abstract-provider";
 import { getProvider } from "@/services/cloud/cloud-manager";
 import { decrypt } from "@/services/credential-vault";
 import { generateSharePage } from "@/services/share-page";
+import { PHOTO_ACTION_IMAGE_REQUIRED } from "@/types/media";
 import { deliveryDisclosureSchema } from "@/types/photo-delivery";
 
 export const generateAndUploadShare = os
@@ -39,6 +40,12 @@ export const generateAndUploadShare = os
     const provider = getProvider(cfg.provider as CloudProviderType);
     const html = await generateSharePage(photoIds, locale, disclosure).catch(
       (error: unknown) => {
+        if (
+          error instanceof Error &&
+          error.message === PHOTO_ACTION_IMAGE_REQUIRED
+        ) {
+          throw new ORPCError("BAD_REQUEST", { message: error.message });
+        }
         if (
           error instanceof Error &&
           error.message === "SHARE_PAGE_TOO_LARGE"

@@ -2,6 +2,7 @@
 import { Ellipsis, ImageIcon, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { BatchTagDialog } from "@/components/BatchTagDialog";
 import { CheckCheck } from "@/components/icons/check-check";
 import { CloudUpload } from "@/components/icons/cloud-upload";
@@ -32,6 +33,7 @@ type ActionHandler = () => void | Promise<void>;
 interface SelectionActionBarProps {
   allFavorite?: boolean;
   bottomOffset?: number | string;
+  cullEligibleCount?: number;
   onAddToAlbum?: ActionHandler;
   onClearSelection: ActionHandler;
   onConvert?: ActionHandler;
@@ -47,6 +49,7 @@ interface SelectionActionBarProps {
   selectedIds?: number[];
   selectionScopeLabel?: string;
   selectionTotal?: number;
+  skippedVideoCount?: number;
 }
 
 export function SelectionActionBar({
@@ -54,6 +57,7 @@ export function SelectionActionBar({
   selectedIds,
   allFavorite = false,
   bottomOffset,
+  cullEligibleCount,
   onToggleFavorite,
   onAddToAlbum,
   onExport,
@@ -67,6 +71,7 @@ export function SelectionActionBar({
   onSelectAll,
   selectionTotal,
   selectionScopeLabel,
+  skippedVideoCount = 0,
 }: SelectionActionBarProps) {
   const { t } = useTranslation();
   const reduceMotion = useReducedMotion();
@@ -78,6 +83,10 @@ export function SelectionActionBar({
   const executingRef = useRef<string | null>(null);
   const mountedRef = useRef(selectedCount > 0);
   const layerRef = useRef<HTMLDivElement>(null);
+  const canCull =
+    cullEligibleCount === undefined
+      ? selectedCount >= 2
+      : cullEligibleCount > 0;
 
   // Toasts live in a portal. Reserve their space from the actual toolbar bounds,
   // including compact layouts, page zoom, and the optional task status strip.
@@ -238,7 +247,17 @@ export function SelectionActionBar({
             executing={false}
             icon={<Tags size={18} />}
             label={t("batchTagsAction")}
-            onClick={() => setTagEditorIds([...selectedIds])}
+            onClick={() => {
+              if (skippedVideoCount > 0) {
+                toast.info(
+                  t("video.photoSelection", {
+                    count: selectedIds.length,
+                    videos: skippedVideoCount,
+                  })
+                );
+              }
+              setTagEditorIds([...selectedIds]);
+            }}
           />
         )}
         {onExport && (
@@ -272,9 +291,9 @@ export function SelectionActionBar({
           >
             {onStartCull && (
               <MoreAction
-                disabled={executing !== null || selectedCount < 2}
+                disabled={executing !== null || !canCull}
                 disabledReason={
-                  selectedCount < 2 ? t("cullRequiresTwoPhotos") : undefined
+                  canCull ? undefined : t("cullRequiresTwoPhotos")
                 }
                 executing={executing === "cull"}
                 icon={<Swords size={16} />}
