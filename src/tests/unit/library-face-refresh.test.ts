@@ -247,3 +247,24 @@ it("recovers an exhausted attempt interrupted before its failure was recorded", 
   });
   expect(notifyLibraryChange).toHaveBeenCalledExactlyOnceWith(null, "status");
 });
+
+it("does not consume face retries for unknown or animated GIFs", async () => {
+  db.update(photos)
+    .set({ format: "GIF", animationFrameCount: null })
+    .where(eq(photos.id, 1))
+    .run();
+  expect(
+    await refreshChangedPhotoFaces(new AbortController().signal)
+  ).toBeUndefined();
+  expect(state.detect).not.toHaveBeenCalled();
+  db.update(photos)
+    .set({ animationFrameCount: 3 })
+    .where(eq(photos.id, 1))
+    .run();
+  await refreshChangedPhotoFaces(new AbortController().signal);
+  expect(state.detect).not.toHaveBeenCalled();
+  expect(db.select().from(photos).where(eq(photos.id, 1)).get()).toMatchObject({
+    faceRefreshPending: false,
+    faceRefreshAttempts: 0,
+  });
+});

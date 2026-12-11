@@ -30,7 +30,10 @@ import {
   resolveFaceScanFolderIds,
   setFaceScanScope,
 } from "@/services/face-scan-scope";
+import { gifMetadataColumns } from "@/services/gif-metadata";
+import { staticEligible } from "@/services/media-eligibility";
 import { setSetting } from "@/services/settings-manager";
+import { isGifPath, supportsMediaCapability } from "@/utils/media-capabilities";
 
 const IdSchema = z.object({ id: z.number() });
 
@@ -148,7 +151,11 @@ export const startFaceDetection = os
       .select({ id: photos.id })
       .from(photos)
       .where(
-        and(inArray(photos.folderId, scopeFolderIds), isNull(photos.deletedAt))
+        and(
+          inArray(photos.folderId, scopeFolderIds),
+          isNull(photos.deletedAt),
+          staticEligible
+        )
       )
       .limit(1)
       .get();
@@ -164,7 +171,8 @@ export const startFaceDetection = os
         .where(
           and(
             inArray(photos.folderId, scopeFolderIds),
-            isNull(photos.deletedAt)
+            isNull(photos.deletedAt),
+            staticEligible
           )
         )
         .all();
@@ -186,7 +194,8 @@ export const startFaceDetection = os
           and(
             eq(faceIdentities.isConfirmed, true),
             inArray(photos.folderId, scopeFolderIds),
-            isNull(photos.deletedAt)
+            isNull(photos.deletedAt),
+            staticEligible
           )
         )
         .all();
@@ -219,7 +228,8 @@ export const startFaceDetection = os
           .where(
             and(
               inArray(photos.folderId, scopeFolderIds),
-              isNull(photos.deletedAt)
+              isNull(photos.deletedAt),
+              staticEligible
             )
           )
           .run();
@@ -260,8 +270,8 @@ export const startFaceDetection = os
         and(
           inArray(photos.folderId, scopeFolderIds),
           eq(photos.isFaceProcessed, false),
-          eq(photos.mediaType, "image"),
-          isNull(photos.deletedAt)
+          isNull(photos.deletedAt),
+          staticEligible
         )
       )
       .all()
@@ -282,6 +292,7 @@ export const startFaceDetection = os
       .where(
         and(
           inArray(photos.folderId, scopeFolderIds),
+          staticEligible,
           eq(photos.faceRefreshPending, true)
         )
       )
@@ -370,6 +381,7 @@ export const listFaceIdentities = os.handler(() => {
   >();
   const allMembers = db
     .select({
+      eligible: staticEligible.mapWith(Boolean),
       confidence: faceVectors.confidence,
       identityId: faceIdentityMembers.identityId,
       photoId: faceVectors.photoId,
@@ -392,13 +404,22 @@ export const listFaceIdentities = os.handler(() => {
       )
     )
     .all();
+  const identitiesById = new Map(
+    identities.map((identity) => [identity.id, identity])
+  );
   for (const member of allMembers) {
     const members = membersByIdentity.get(member.identityId) ?? [];
-    members.push({
-      confidence: member.confidence,
-      photoId: member.photoId,
-      vectorId: member.vectorId,
-    });
+    if (
+      member.eligible ||
+      identitiesById.get(member.identityId)?.representativePhotoId ===
+        member.photoId
+    ) {
+      members.push({
+        confidence: member.confidence,
+        photoId: member.photoId,
+        vectorId: member.vectorId,
+      });
+    }
     membersByIdentity.set(member.identityId, members);
     vectorBboxMap.set(member.vectorId, {
       x: member.bboxX,
@@ -476,8 +497,11 @@ export const listFaceIdentities = os.handler(() => {
         ? String(representative.vectorId)
         : null,
       faceCount: uniquePhotos?.size ?? 0,
-      coverThumbnailPath: photo?.thumbnailPath || photo?.path || null,
-      coverPhotoPath: photo?.path ?? null,
+      coverThumbnailPath:
+        photo?.thumbnailPath ||
+        (isGifPath(photo?.path) ? null : photo?.path) ||
+        null,
+      coverPhotoPath: isGifPath(photo?.path) ? null : (photo?.path ?? null),
       coverPhotoWidth: photo?.width ?? null,
       coverPhotoHeight: photo?.height ?? null,
       coverBbox: representative
@@ -547,6 +571,9 @@ export const getFaceIdentity = os.input(IdSchema).handler(({ input }) => {
           path: photos.path,
           width: photos.width,
           height: photos.height,
+          ...gifMetadataColumns,
+          mediaType: photos.mediaType,
+          format: photos.format,
           fileSize: photos.fileSize,
           thumbnailPath: photos.thumbnailPath,
           fileDate: photos.fileDate,
@@ -557,24 +584,16 @@ export const getFaceIdentity = os.input(IdSchema).handler(({ input }) => {
         .all()
     : [];
 
-  let centroid: number[] | null = null;
-  if (identity.centroidEmbedding) {
-    try {
-      const parsed: unknown = JSON.parse(identity.centroidEmbedding);
-      if (
-        Array.isArray(parsed) &&
-        parsed.every((value) => typeof value === "number")
-      ) {
-        centroid = parsed;
-      }
-    } catch {
-      centroid = null;
-    }
-  }
+  const centroid = getCurrentFaceIdentityCentroid(input.id);
+  const eligibleIds = new Set(
+    photoRows
+      .filter((photo) => supportsMediaCapability(photo, "face-detection"))
+      .map((photo) => photo.id)
+  );
 
   const faceViews = validFaces.map((face) => {
     let identitySimilarity: number | null = null;
-    if (centroid && face.embedding) {
+    if (centroid && face.embedding && eligibleIds.has(face.photoId)) {
       try {
         const embedding: unknown = JSON.parse(face.embedding);
         if (
@@ -1086,6 +1105,7 @@ function queryFaceReviewQueue(input: {
     .where(
       and(
         isNull(photos.deletedAt),
+        staticEligible,
         eq(faceVectors.contentRevision, photos.contentRevision)
       )
     )

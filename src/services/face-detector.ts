@@ -29,6 +29,7 @@ import {
   initFaceWorkerPool,
   shutdownFacePool,
 } from "@/services/face-worker-pool";
+import { staticEligible } from "@/services/media-eligibility";
 import { getSetting, setSetting } from "@/services/settings-manager";
 import { getDataPath } from "@/utils/data-path";
 
@@ -728,6 +729,7 @@ export async function detectFaces(
             and(
               inArray(photos.id, photoIds.slice(index, index + 500)),
               eq(photos.isFaceProcessed, false),
+              staticEligible,
               aiSourceReady
             )
           )
@@ -824,7 +826,7 @@ export async function detectFaces(
           db
             .select({ id: photos.id })
             .from(photos)
-            .where(photoWorkVersionMatch(version))
+            .where(and(photoWorkVersionMatch(version), staticEligible))
             .get()
         );
       };
@@ -982,6 +984,7 @@ function clusterUnassignedFaces(): void {
       and(
         isNull(faceIdentityMembers.id),
         isNull(photos.deletedAt),
+        staticEligible,
         eq(faceVectors.contentRevision, photos.contentRevision),
         eq(faceVectors.isRejected, false),
         // Automatic grouping is quality-first: legacy faces without a
@@ -1111,6 +1114,7 @@ export function getCurrentFaceIdentityCentroid(
       and(
         eq(faceIdentityMembers.identityId, identityId),
         isNull(photos.deletedAt),
+        staticEligible,
         eq(faceVectors.contentRevision, photos.contentRevision)
       )
     )
@@ -1157,6 +1161,7 @@ export function refreshFaceIdentityMetadata(identityId: number): void {
 
   const members = db
     .select({
+      eligible: staticEligible.mapWith(Boolean),
       confidence: faceVectors.confidence,
       photoId: faceVectors.photoId,
       vectorId: faceVectors.id,
@@ -1189,10 +1194,15 @@ export function refreshFaceIdentityMetadata(identityId: number): void {
     return;
   }
 
-  const representative = selectFaceRepresentative(members, {
-    photoId: identity.representativePhotoId,
-    vectorId: identity.representativeVectorId,
-  });
+  const representative = selectFaceRepresentative(
+    members.filter(
+      (m) => m.eligible || m.photoId === identity.representativePhotoId
+    ),
+    {
+      photoId: identity.representativePhotoId,
+      vectorId: identity.representativeVectorId,
+    }
+  );
   if (!representative) {
     return;
   }
@@ -1210,34 +1220,26 @@ export function refreshFaceIdentityMetadata(identityId: number): void {
 export function reclusterAllFaces(): { merged: number } {
   const db = getDatabase();
 
-  // Preserve confirmed identities (manually merged/named by user)
-  // Only clear unconfirmed identity assignments
-  const confirmedIds = db
-    .select({ id: faceIdentities.id })
-    .from(faceIdentities)
-    .where(eq(faceIdentities.isConfirmed, true))
-    .all()
-    .map((r) => r.id);
-
-  if (confirmedIds.length > 0) {
-    // Delete members of unconfirmed identities only
-    const unconfirmedIdentities = db
-      .select({ id: faceIdentities.id })
-      .from(faceIdentities)
-      .where(eq(faceIdentities.isConfirmed, false))
-      .all();
-    for (const ui of unconfirmedIdentities) {
-      db.delete(faceIdentityMembers)
-        .where(eq(faceIdentityMembers.identityId, ui.id))
-        .run();
-    }
+  // Keep historical assignments on media excluded from new analysis.
+  db.transaction(() => {
+    const protectedIdentities = db
+      .select({ id: faceIdentityMembers.identityId })
+      .from(faceIdentityMembers)
+      .innerJoin(
+        faceVectors,
+        eq(faceVectors.id, faceIdentityMembers.faceVectorId)
+      )
+      .innerJoin(photos, eq(photos.id, faceVectors.photoId))
+      .where(sql`NOT ${staticEligible}`);
     db.delete(faceIdentities)
-      .where(eq(faceIdentities.isConfirmed, false))
+      .where(
+        and(
+          eq(faceIdentities.isConfirmed, false),
+          sql`${faceIdentities.id} NOT IN (${protectedIdentities})`
+        )
+      )
       .run();
-  } else {
-    db.delete(faceIdentityMembers).run();
-    db.delete(faceIdentities).run();
-  }
+  });
 
   // Re-cluster unassigned faces (confirmed members stay intact)
   clusterUnassignedFaces();

@@ -23,6 +23,7 @@ import {
 import {
   getCurrentFaceIdentityCentroid,
   persistFacePhoto,
+  reclusterAllFaces,
 } from "@/services/face-detector";
 
 let sqlite: Database.Database;
@@ -142,4 +143,24 @@ it("keeps an earlier confirmed face as history when detection belongs to new con
     identityId: 1,
     faceVectorId: 1,
   });
+});
+
+it.each([
+  null,
+  3,
+])("preserves excluded GIF assignments without using them as a centroid (%s frames)", async (animationFrameCount) => {
+  db.update(photos).set({ format: "gif", animationFrameCount }).run();
+  db.update(faceIdentities)
+    .set({ isConfirmed: false, representativePhotoId: 1 })
+    .run();
+  expect(getCurrentFaceIdentityCentroid(1)).toBeNull();
+  reclusterAllFaces();
+  expect(await call(getFaceIdentity, { id: 1 })).toMatchObject({
+    name: "person",
+    representativePhotoId: 1,
+    faces: [{ photoId: 1, identitySimilarity: null }],
+  });
+  expect(db.select().from(faceIdentityMembers).all()).toHaveLength(1);
+  db.update(photos).set({ animationFrameCount: 1 }).run();
+  expect(getCurrentFaceIdentityCentroid(1)).toEqual([1, 0]);
 });
