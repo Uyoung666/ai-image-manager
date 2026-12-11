@@ -160,7 +160,7 @@ export function CullFreeComparison({
     <>
       <Dialog onOpenChange={(open) => !open && onClose()} open>
         <DialogContent
-          className="flex h-[calc(100dvh-1rem)] w-[calc(100dvw-1rem)] max-w-none flex-col gap-2 overflow-y-auto overflow-x-hidden p-3 [@media(max-height:380px)]:gap-1 [@media(max-height:380px)]:p-2"
+          className="flex h-[calc(100dvh-1rem)] w-[calc(100dvw-1rem)] max-w-none flex-col gap-2 overflow-y-auto overflow-x-hidden p-3 [@media(max-height:400px)]:gap-1 [@media(max-height:400px)]:p-2"
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             onRestoreFocus();
@@ -531,7 +531,7 @@ const ComparisonThumbnails = memo(function ComparisonThumbnails({
   }, [activeIndex, virtualizer]);
   return (
     <div
-      className="h-12 min-h-0 min-w-0 shrink-0 overflow-x-auto [@media(max-height:380px)]:h-9"
+      className="h-12 min-h-0 min-w-0 shrink-0 overflow-x-auto [@media(max-height:400px)]:h-9"
       data-testid="cull-comparison-thumbnails"
       ref={rail}
     >
@@ -576,7 +576,7 @@ const ComparisonThumbnails = memo(function ComparisonThumbnails({
                       ? `${item.photo.filename} · ${stateLabel}`
                       : item.photo.filename
                   }
-                  className={`absolute top-0 h-10 w-[60px] overflow-hidden rounded border-2 bg-black focus-visible:ring-2 focus-visible:ring-primary [@media(max-height:380px)]:h-7 ${border}`}
+                  className={`absolute top-0 h-10 w-[60px] overflow-hidden rounded border-2 bg-black focus-visible:ring-2 focus-visible:ring-primary [@media(max-height:400px)]:h-7 ${border}`}
                   onClick={() => onSelect(id)}
                   style={{ insetInlineStart: entry.start }}
                   type="button"

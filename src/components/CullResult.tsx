@@ -66,6 +66,7 @@ interface PhotoInfo extends CullMediaPhoto {
   id: number;
   isFavorite: boolean | null;
   isIndexed: boolean;
+  mediaType?: "image" | "video";
   needsContentReview?: boolean;
   path: string;
   thumbnailPath: string | null;
@@ -158,7 +159,7 @@ const CullResultCard = memo(
     updating: Set<number>;
   }) {
     const { t } = useTranslation();
-    const isUpdating = updating.has(item.id);
+    const isUpdating = updating.has(item.id) || !isCullPhoto(item.photo);
     const isKept = item.status === "kept";
     const isRejected = item.status === "rejected";
 
@@ -366,7 +367,7 @@ const CullResultRow = memo(function CullResultRow({
   updating: Set<number>;
 }) {
   const { t } = useTranslation();
-  const isUpdating = updating.has(item.id);
+  const isUpdating = updating.has(item.id) || !isCullPhoto(item.photo);
 
   return (
     <div
@@ -607,6 +608,10 @@ export function CullResult({
     () => session.items.filter((i) => i.status === "rejected"),
     [session.items]
   );
+  const trashable = useMemo(
+    () => rejected.filter((item) => isCullPhoto(item.photo)),
+    [rejected]
+  );
   const pending = useMemo(
     () => session.items.filter((i) => i.status === "pending"),
     [session.items]
@@ -664,7 +669,7 @@ export function CullResult({
   const rankedForTopN = useMemo(
     () =>
       [...session.items]
-        .filter((item) => item.rank !== null)
+        .filter((item) => item.rank !== null && isCullPhoto(item.photo))
         .sort((a, b) => b.rating - a.rating || (a.rank ?? 0) - (b.rank ?? 0)),
     [session.items]
   );
@@ -681,8 +686,9 @@ export function CullResult({
     [visibleItems, selected]
   );
   const visibleSelectedCount = visibleSelected.length;
-  const comparisonSelection = visibleSelected.filter((item) =>
-    isCullPhoto(item.photo.filename)
+  const comparisonSelection = useMemo(
+    () => visibleSelected.filter((item) => isCullPhoto(item.photo)),
+    [visibleSelected]
   );
   const comparisonSelectionCount = comparisonSelection.length;
 
@@ -974,7 +980,7 @@ export function CullResult({
 
   const handleBatchStatusChange = useCallback(
     async (status: "kept" | "rejected" | "pending") => {
-      const items = visibleSelected;
+      const items = comparisonSelection;
       if (items.length === 0 || statusWrite.current) {
         return;
       }
@@ -1008,7 +1014,7 @@ export function CullResult({
         setUpdating(new Set());
       }
     },
-    [session.id, visibleSelected, onUpdate, queryClient, t]
+    [session.id, comparisonSelection, onUpdate, queryClient, t]
   );
 
   const handleTopNApply = useCallback(async () => {
@@ -1042,8 +1048,12 @@ export function CullResult({
     const pool = isDuel
       ? rankedForTopN.slice(0, n).filter((i) => i.status !== "kept")
       : [
-          ...sorted.filter((i) => i.status === "pending"),
-          ...sorted.filter((i) => i.status === "rejected"),
+          ...sorted.filter(
+            (i) => isCullPhoto(i.photo) && i.status === "pending"
+          ),
+          ...sorted.filter(
+            (i) => isCullPhoto(i.photo) && i.status === "rejected"
+          ),
         ].slice(0, n);
     const topItems = pool;
     if (topItems.length === 0) {
@@ -1087,14 +1097,14 @@ export function CullResult({
   ]);
 
   const handleTrashRejected = useCallback(async () => {
-    if (rejected.length === 0) {
+    if (trashable.length === 0) {
       return;
     }
     setTrashConfirmOpen(false);
     setDeleting(true);
     try {
       const result = await photoOperationActions.deletePhotos({
-        ids: rejected.map((i) => i.photo.id),
+        ids: trashable.map((i) => i.photo.id),
         cullSessionId: session.id,
       });
       if (result.failedIds.length > 0) {
@@ -1117,7 +1127,7 @@ export function CullResult({
     } finally {
       setDeleting(false);
     }
-  }, [rejected, session.id, t, onUpdate, queryClient]);
+  }, [trashable, session.id, t, onUpdate, queryClient]);
 
   const handleUndo = useCallback(async () => {
     if (statusWrite.current) {
@@ -1156,7 +1166,9 @@ export function CullResult({
       const records = await photoListingActions.byIds(changed);
       const ready = records.filter(
         (photo) =>
-          photo.sourceStatus === "available" && photo.refreshStatus === "ready"
+          isCullPhoto(photo) &&
+          photo.sourceStatus === "available" &&
+          photo.refreshStatus === "ready"
       );
       if (ready.length < changed.length) {
         toast.info(
@@ -1404,11 +1416,11 @@ export function CullResult({
           {!project && (
             <IconMotionTrigger
               asChild
-              disabled={rejected.length === 0 || deleting}
+              disabled={trashable.length === 0 || deleting}
             >
               <button
                 className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] px-1.5 py-0.5 text-[10px] text-destructive transition-colors hover:bg-destructive/5 disabled:opacity-40"
-                disabled={rejected.length === 0 || deleting}
+                disabled={trashable.length === 0 || deleting}
                 onClick={() => setTrashConfirmOpen(true)}
                 type="button"
               >
@@ -1451,7 +1463,7 @@ export function CullResult({
           </span>
           <button
             className="shrink-0 whitespace-nowrap rounded-[4px] bg-success/10 px-2 py-0.5 text-[10px] text-success transition-colors hover:bg-success/20"
-            disabled={updating.size > 0}
+            disabled={!comparisonSelectionCount || updating.size > 0}
             onClick={() => handleBatchStatusChange("kept")}
             type="button"
           >
@@ -1461,7 +1473,7 @@ export function CullResult({
           <IconMotionTrigger asChild>
             <button
               className="shrink-0 whitespace-nowrap rounded-[4px] bg-destructive/10 px-2 py-0.5 text-[10px] text-destructive transition-colors hover:bg-destructive/20"
-              disabled={updating.size > 0}
+              disabled={!comparisonSelectionCount || updating.size > 0}
               onClick={() => handleBatchStatusChange("rejected")}
               type="button"
             >
@@ -1471,7 +1483,7 @@ export function CullResult({
           </IconMotionTrigger>
           <button
             className="shrink-0 whitespace-nowrap rounded-[4px] bg-muted px-2 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground"
-            disabled={updating.size > 0}
+            disabled={!comparisonSelectionCount || updating.size > 0}
             onClick={() => handleBatchStatusChange("pending")}
             type="button"
           >
@@ -1718,7 +1730,7 @@ export function CullResult({
             <DialogHeader>
               <DialogTitle>{t("cullTrashConfirmTitle")}</DialogTitle>
               <DialogDescription>
-                {t("cullTrashConfirmMsg", { count: rejected.length })}
+                {t("cullTrashConfirmMsg", { count: trashable.length })}
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>

@@ -13,6 +13,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { SmoothInput } from "@/components/ui/smooth-input";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { cullSourceStatusKey } from "@/utils/cull-photo-format";
 
 interface CullStartDialogProps {
@@ -49,7 +54,7 @@ export function CullStartDialog({
   const { t } = useTranslation();
   const [name, setName] = useState(defaultName);
   const [preferredMode, setMode] = useState<"duel" | "curate">("duel");
-  const mode = photoIds.length === 1 ? "curate" : preferredMode;
+
   const [pkMode, setPkMode] = useState<"quick" | "standard" | "fine">(
     "standard"
   );
@@ -63,6 +68,7 @@ export function CullStartDialog({
     queryFn: () => cullActions.countCullSourcePhotos({ photoIds }),
   });
   const count = countQuery.data;
+  const mode = count === 1 ? "curate" : preferredMode;
   const canStart = count !== undefined && count >= (mode === "curate" ? 1 : 2);
 
   useEffect(() => {
@@ -129,26 +135,45 @@ export function CullStartDialog({
             value={name}
           />
           <div className="grid grid-cols-2 gap-2 max-[420px]:grid-cols-1">
-            {(["duel", "curate"] as const).map((value) => (
-              <button
-                className={`flex min-w-0 items-center justify-center gap-2 rounded-[6px] border px-3 py-2 text-center text-[12px] disabled:opacity-50 ${
-                  mode === value
-                    ? "border-primary/40 bg-primary/10 text-primary"
-                    : "border-border text-muted-foreground"
-                }`}
-                disabled={value === "duel" && photoIds.length === 1}
-                key={value}
-                onClick={() => setMode(value)}
-                type="button"
-              >
-                {value === "duel" ? (
-                  <Swords className="h-4 w-4" />
-                ) : (
-                  <Eye className="h-4 w-4" />
-                )}
-                {t(value === "duel" ? "cullModeDuel" : "cullModeCurate")}
-              </button>
-            ))}
+            {(["duel", "curate"] as const).map((value) => {
+              const disabled = value === "duel" && (count ?? 0) < 2;
+              const button = (
+                <button
+                  className={`flex min-w-0 items-center justify-center gap-2 rounded-[6px] border px-3 py-2 text-center text-[12px] disabled:opacity-50 ${
+                    mode === value
+                      ? "border-primary/40 bg-primary/10 text-primary"
+                      : "border-border text-muted-foreground"
+                  }`}
+                  disabled={disabled}
+                  key={value}
+                  onClick={() => setMode(value)}
+                  type="button"
+                >
+                  {value === "duel" ? (
+                    <Swords className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                  {t(value === "duel" ? "cullModeDuel" : "cullModeCurate")}
+                </button>
+              );
+              return disabled ? (
+                <Tooltip key={value}>
+                  <TooltipTrigger asChild>
+                    <span
+                      className="grid min-w-0"
+                      // biome-ignore lint/a11y/noNoninteractiveTabindex: The disabled PK button cannot receive focus to explain the minimum selection.
+                      tabIndex={0}
+                    >
+                      {button}
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent>{t("cullProject.pkNeedTwo")}</TooltipContent>
+                </Tooltip>
+              ) : (
+                button
+              );
+            })}
           </div>
           {mode === "duel" ? (
             <div className="grid grid-cols-3 gap-2 max-[420px]:grid-cols-1">

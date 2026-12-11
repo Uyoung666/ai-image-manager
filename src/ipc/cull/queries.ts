@@ -1,6 +1,7 @@
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { getDatabase } from "@/db";
 import { cullSessionPhotos, photos } from "@/db/schema";
+import { cullEligible } from "@/services/media-eligibility";
 import {
   getProjectCullSession,
   loadProjectCullRows,
@@ -11,6 +12,7 @@ export function selectPhotoFields() {
   return {
     id: photos.id,
     filename: photos.filename,
+    mediaType: photos.mediaType,
     path: photos.path,
     width: photos.width,
     height: photos.height,
@@ -59,6 +61,7 @@ function loadLibraryCandidates(sessionId: number, pendingOnly: boolean) {
         eq(cullSessionPhotos.sessionId, sessionId),
         pendingOnly ? eq(cullSessionPhotos.status, "pending") : undefined,
         isNull(photos.deletedAt),
+        cullEligible,
         eq(cullSessionPhotos.contentRevision, photos.contentRevision)
       )
     )

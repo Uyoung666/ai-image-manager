@@ -58,7 +58,7 @@ export function changeProjectCullSelection(
           )
         )
         .get();
-      if (!photo) {
+      if (!(photo && isCullPhoto(photo))) {
         throw new Error("照片不在当前拍摄项目中");
       }
       if (photo.status === status) {
@@ -111,6 +111,7 @@ export function syncProjectCullMembers(sessionId: number) {
       .select({
         id: shootingProjectPhotos.id,
         filename: shootingProjectPhotos.filename,
+        format: shootingProjectPhotos.format,
       })
       .from(shootingProjectPhotos)
       .where(eq(shootingProjectPhotos.projectId, project.id))
@@ -120,7 +121,7 @@ export function syncProjectCullMembers(sessionId: number) {
       )
       .all();
     const missing = discovered.filter(
-      (photo) => isCullPhoto(photo.filename) && !existing.has(photo.id)
+      (photo) => isCullPhoto(photo) && !existing.has(photo.id)
     );
     for (let index = 0; index < missing.length; index += 400) {
       db.insert(cullSessionPhotos)
@@ -172,6 +173,7 @@ export function startProjectCullSession(input: StartProjectCullInput) {
     .select({
       id: shootingProjectPhotos.id,
       filename: shootingProjectPhotos.filename,
+      format: shootingProjectPhotos.format,
       status: shootingProjectPhotos.status,
     })
     .from(shootingProjectPhotos)
@@ -181,7 +183,7 @@ export function startProjectCullSession(input: StartProjectCullInput) {
       asc(shootingProjectPhotos.relativePath)
     )
     .all()
-    .filter((photo) => isCullPhoto(photo.filename));
+    .filter((photo) => isCullPhoto(photo));
   if (
     input.mode === "duel" &&
     project.workflow === "hybrid" &&
@@ -296,7 +298,8 @@ export function loadProjectCullRows(sessionId: number) {
       )
     )
     .orderBy(desc(cullSessionPhotos.rating), asc(cullSessionPhotos.id))
-    .all();
+    .all()
+    .filter((row) => session.status === "completed" || isCullPhoto(row));
 }
 
 export function projectCullPreparing(sessionId: number) {
@@ -344,7 +347,9 @@ export function applyProjectCullTopN(input: {
   if (session.projectScopeOpen) {
     throw new Error("请等待文件发现完成后应用 PK 结果");
   }
-  const rows = loadProjectCullRows(session.id);
+  const rows = loadProjectCullRows(session.id).filter((row) =>
+    isCullPhoto(row)
+  );
   if (
     !Number.isInteger(input.count) ||
     input.count < 1 ||

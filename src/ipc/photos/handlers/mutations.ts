@@ -46,6 +46,7 @@ import {
   libraryRootForPhoto,
   reconcileLibrarySources,
 } from "@/services/library-source";
+import { cullEligible } from "@/services/media-eligibility";
 import {
   movePhotoFile,
   type AssetMove as PhotoAssetMove,
@@ -332,6 +333,7 @@ export const deletePhotos = os
         and(
           inArray(photos.id, input.ids),
           isNull(photos.deletedAt),
+          input.cullSessionId === undefined ? undefined : cullEligible,
           input.cullSessionId === undefined
             ? undefined
             : sql`EXISTS (

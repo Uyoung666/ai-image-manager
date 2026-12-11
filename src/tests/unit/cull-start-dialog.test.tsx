@@ -89,7 +89,7 @@ describe("CullStartDialog", () => {
         photoIds={[1, 2]}
       />
     );
-    await screen.findByText("cullProject.pkNeedTwo");
-    expect(screen.getByText("cullStart")).toBeDisabled();
+    await waitFor(() => expect(screen.getByText("cullStart")).toBeEnabled());
+    expect(screen.getByText("cullModeDuel").closest("button")).toBeDisabled();
   });
 });

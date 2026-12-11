@@ -8,9 +8,16 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import sharp from "sharp";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { folders, photos } from "@/db/schema";
+import {
+  cullSessionPhotos,
+  cullSessions,
+  exifData,
+  folders,
+  photos,
+} from "@/db/schema";
 import { countCullSourcePhotos } from "@/ipc/cull/handlers";
 import { getPhotoActionScope } from "@/ipc/photos/handlers/gallery-listing";
+import { getStats } from "@/ipc/photos/handlers/stats";
 import { planEmbeddingRetries } from "@/services/ai/embedding-refresh-retries";
 import { listGalleryPhotos } from "@/services/gallery-listing";
 import {
@@ -19,6 +26,7 @@ import {
   stopHttpServer,
 } from "@/services/http-server";
 import { scanFolder } from "@/services/indexer";
+import { cullEligible, staticEligible } from "@/services/media-eligibility";
 import { deliveryPhotos } from "@/services/photo-delivery";
 import { setSetting } from "@/services/settings-manager";
 import {
@@ -33,6 +41,7 @@ import {
   VIDEO_IMPORT_SETTING,
 } from "@/types/media";
 import { releaseGalleryResources } from "@/utils/gallery-lifecycle";
+import { supportsMediaCapability } from "@/utils/media-capabilities";
 
 const state = vi.hoisted(() => ({ db: undefined as unknown, data: "" }));
 vi.mock("@/db", () => ({ getDatabase: () => state.db }));
@@ -104,6 +113,27 @@ it("keeps videos out of photo actions, and excludes unknown GIFs from photograph
   });
   expect(await call(countCullSourcePhotos, { photoIds: ids })).toBe(1);
   expect(await call(countCullSourcePhotos, { photoIds: [], folderId })).toBe(1);
+  const { deletePhotos } = await import("@/ipc/photos/handlers/mutations");
+  const session = db
+    .insert(cullSessions)
+    .values({ name: "Legacy", status: "completed" })
+    .returning()
+    .get();
+  db.insert(cullSessionPhotos)
+    .values(
+      [gif, video].map(({ id }) => ({
+        sessionId: session.id,
+        photoId: id,
+        status: "rejected",
+      }))
+    )
+    .run();
+  await expect(
+    call(deletePhotos, { ids: [gif.id, video.id], cullSessionId: session.id })
+  ).resolves.toMatchObject({ deleted: 0, succeededIds: [] });
+  expect(
+    db.select().from(photos).where(eq(photos.id, gif.id)).get()?.deletedAt
+  ).toBeNull();
   expect(() => [...deliveryPhotos([photo.id, video.id])]).toThrow(
     PHOTO_ACTION_IMAGE_REQUIRED
   );
@@ -299,4 +329,106 @@ it("serves a relocated cover offline and queues regeneration of invalid online c
       videoPreviewRevision: null,
     })
   );
+});
+
+it("matches SQL eligibility for mixed selections, stale metadata and offline GIFs", async () => {
+  const rows = db
+    .insert(photos)
+    .values([
+      ...Array.from({ length: 10 }, (_, i) => ({
+        filename: `${i}.jpg`,
+        path: `${source}${i}.jpg`,
+        folderId,
+      })),
+      ...Array.from({ length: 5 }, (_, i) => ({
+        filename: `${i}.GiF`,
+        path: `${source}${i}.GiF`,
+        folderId,
+        animationFrameCount: 4,
+      })),
+      ...Array.from({ length: 3 }, (_, i) => ({
+        filename: `${i}.mp4`,
+        path: `${source}${i}.mp4`,
+        folderId,
+        mediaType: "video" as const,
+      })),
+      { filename: "ok.gif", path: "ok.gif", animationFrameCount: 1 },
+      {
+        filename: "stale.gif",
+        path: "stale.gif",
+        animationFrameCount: 1,
+        contentRevision: 2,
+      },
+      {
+        filename: "offline.gif",
+        path: "offline.gif",
+        animationFrameCount: 1,
+        sourceStatus: "offline",
+      },
+      {
+        filename: "bad.gif",
+        path: "bad.gif",
+        animationFrameCount: 1,
+        format: "png",
+      },
+    ])
+    .returning()
+    .all();
+  const scope = await call(getPhotoActionScope, {
+    ids: rows.slice(0, 18).map((x) => x.id),
+  });
+  expect(scope).toMatchObject({
+    selectedCount: 18,
+    gifCount: 5,
+    animatedGifCount: 5,
+    videoCount: 3,
+  });
+  expect(scope.imageIds).toHaveLength(15);
+  expect(scope.cullIds).toHaveLength(10);
+  for (const [capability, condition] of [
+    ["culling", cullEligible],
+    ["similar-detection", staticEligible],
+  ] as const) {
+    const eligible = db
+      .select({ id: photos.id })
+      .from(photos)
+      .where(condition)
+      .all()
+      .map((p) => p.id);
+    expect(eligible).toEqual(
+      rows
+        .filter((p) => supportsMediaCapability(p, capability))
+        .map((p) => p.id)
+    );
+  }
+});
+
+it("counts only single GIFs with capture data in photography denominators", async () => {
+  const [, blank, still, animated] = db
+    .insert(photos)
+    .values([
+      { filename: "image.jpg", path: "image.jpg" },
+      { filename: "blank.gif", path: "blank.gif", animationFrameCount: 1 },
+      { filename: "shot.GIF", path: "shot.GIF", animationFrameCount: 1 },
+      { filename: "movie.GIF", path: "movie.GIF", animationFrameCount: 3 },
+      { filename: "clip.mp4", path: "clip.mp4", mediaType: "video" },
+    ])
+    .returning()
+    .all();
+  db.insert(exifData)
+    .values([
+      { photoId: blank.id, cameraModel: " " },
+      { photoId: still.id, cameraModel: "Camera" },
+      { photoId: animated.id, cameraModel: "Animated" },
+    ])
+    .run();
+  expect(await call(getStats, { includeGeo: false })).toMatchObject({
+    totalPhotos: 4,
+    scope: { libraryTotal: 5, scopedPhotos: 4 },
+    cameraStats: [{ model: "Camera", count: 1 }],
+    distributionMetadata: {
+      camera: { valid: 1, missing: 1 },
+      lens: { valid: 0, missing: 2 },
+    },
+  });
 });

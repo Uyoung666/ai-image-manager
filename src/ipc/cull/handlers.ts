@@ -23,6 +23,7 @@ import { BKTree, hammingDistance } from "@/services/bk-tree";
 import { listCullTaskSummaries } from "@/services/cull-task-summary";
 import { getFolderSubtreeIds } from "@/services/folder-hierarchy";
 import { assertLibraryFileReady } from "@/services/library-file-guard";
+import { cullEligible as cullPhotoFormat } from "@/services/media-eligibility";
 import {
   applyProjectCullTopN,
   archiveCullSession,
@@ -174,8 +175,6 @@ function loadActivePhotoIds(ids: number[]): number[] {
   }
   return result;
 }
-
-const cullPhotoFormat = sql`${photos.mediaType} = 'image' AND lower(${photos.filename}) NOT LIKE '%.gif'`;
 
 function syncKeptWithFavorites(): boolean {
   return getSetting("cull.syncKeptWithFavorites") !== "false";
@@ -349,7 +348,13 @@ export const recordSkip = os.input(RecordSkipSchema).handler(({ input }) => {
       )
     )
     .all();
-  if (pairRows.length !== 2) {
+  const candidates = new Set(
+    loadPendingWithMetadata(input.sessionId).map((row) => row.id)
+  );
+  if (
+    pairRows.length !== 2 ||
+    pairRows.some((row) => !candidates.has(row.id))
+  ) {
     throw new Error("照片不在当前选片会话中");
   }
   db.insert(cullActionLogs)
@@ -518,7 +523,8 @@ export const getSession = os.input(SessionIdSchema).handler(({ input }) => {
     .where(
       and(
         eq(cullSessionPhotos.sessionId, input.sessionId),
-        isNull(photos.deletedAt)
+        isNull(photos.deletedAt),
+        session.status === "completed" ? undefined : cullPhotoFormat
       )
     )
     .orderBy(desc(cullSessionPhotos.rating))
@@ -534,7 +540,8 @@ export const getSession = os.input(SessionIdSchema).handler(({ input }) => {
     .where(
       and(
         eq(cullSessionPhotos.sessionId, input.sessionId),
-        isNull(photos.deletedAt)
+        isNull(photos.deletedAt),
+        session.status === "completed" ? undefined : cullPhotoFormat
       )
     )
     .get();
@@ -673,7 +680,13 @@ export const ensureDuelPreview = os
         sourceCtimeMs: photos.sourceCtimeMs,
       })
       .from(photos)
-      .where(and(eq(photos.id, input.photoId), isNull(photos.deletedAt)))
+      .where(
+        and(
+          eq(photos.id, input.photoId),
+          isNull(photos.deletedAt),
+          cullPhotoFormat
+        )
+      )
       .get();
 
     if (!photo) {
@@ -724,7 +737,8 @@ export const ensureDuelPreview = os
             eq(photos.fileRevision, photo.fileRevision),
             eq(photos.contentRevision, photo.contentRevision),
             eq(photos.sourceStatus, photo.sourceStatus),
-            isNull(photos.deletedAt)
+            isNull(photos.deletedAt),
+            cullPhotoFormat
           )
         )
         .run();
@@ -870,7 +884,8 @@ export const getNextPair = os.input(GetNextPairSchema).handler(({ input }) => {
         .where(
           and(
             eq(cullSessionPhotos.sessionId, input.sessionId),
-            isNull(photos.deletedAt)
+            isNull(photos.deletedAt),
+            cullPhotoFormat
           )
         )
         .get()?.count ?? 0;
@@ -938,6 +953,7 @@ export const getNextPair = os.input(GetNextPairSchema).handler(({ input }) => {
             and(
               eq(cullSessionPhotos.sessionId, input.sessionId),
               isNull(photos.deletedAt),
+              cullPhotoFormat,
               sql`${cullSessionPhotos.contentRevision} <> ${photos.contentRevision}`
             )
           )
@@ -1465,6 +1481,39 @@ export const getNextPair = os.input(GetNextPairSchema).handler(({ input }) => {
   return exhausted({ ...stats, ready: readyCount });
 });
 
+function validateComparisonMedia(
+  sessionId: number,
+  winner: typeof cullSessionPhotos.$inferSelect,
+  loser: typeof cullSessionPhotos.$inferSelect
+) {
+  const db = getDatabase();
+  if (winner.projectPhotoId || loser.projectPhotoId) {
+    const eligible = new Set(
+      loadProjectCullRows(sessionId).map((row) => row.id)
+    );
+    if (!(eligible.has(winner.id) && eligible.has(loser.id))) {
+      throw new Error("CULL_CONTENT_REVIEW_REQUIRED");
+    }
+  }
+  for (const entry of [winner, loser]) {
+    if (entry.photoId !== null) {
+      const current = db
+        .select({ revision: photos.contentRevision })
+        .from(photos)
+        .where(
+          and(
+            eq(photos.id, entry.photoId),
+            isNull(photos.deletedAt),
+            cullPhotoFormat
+          )
+        )
+        .get();
+      if (!current || current.revision !== entry.contentRevision) {
+        throw new Error("CULL_CONTENT_REVIEW_REQUIRED");
+      }
+    }
+  }
+}
 export const submitComparison = os
   .input(SubmitComparisonSchema)
   .handler(({ input }) => {
@@ -1496,18 +1545,7 @@ export const submitComparison = os
       if (!(winner && loser)) {
         throw new Error("照片不在会话中");
       }
-      for (const entry of [winner, loser]) {
-        if (entry.photoId !== null) {
-          const current = db
-            .select({ revision: photos.contentRevision })
-            .from(photos)
-            .where(eq(photos.id, entry.photoId))
-            .get();
-          if (!current || current.revision !== entry.contentRevision) {
-            throw new Error("CULL_CONTENT_REVIEW_REQUIRED");
-          }
-        }
-      }
+      validateComparisonMedia(sessionId, winner, loser);
 
       // Check session status — reject submissions after session is completed
       const session = db
@@ -1942,7 +1980,8 @@ export const updatePhotoStatus = os
         .where(
           and(
             eq(cullSessionPhotos.sessionId, input.sessionId),
-            eq(cullSessionPhotos.id, input.photoId)
+            eq(cullSessionPhotos.id, input.photoId),
+            cullPhotoFormat
           )
         )
         .get();
@@ -2055,7 +2094,8 @@ export const batchUpdatePhotoStatus = os
           .where(
             and(
               eq(cullSessionPhotos.sessionId, input.sessionId),
-              inArray(cullSessionPhotos.id, chunk)
+              inArray(cullSessionPhotos.id, chunk),
+              cullPhotoFormat
             )
           )
           .all();
@@ -2178,7 +2218,8 @@ export const skipSimilarPhotos = os
         and(
           eq(cullSessionPhotos.sessionId, input.sessionId),
           eq(cullSessionPhotos.id, input.photoId),
-          isNull(photos.deletedAt)
+          isNull(photos.deletedAt),
+          cullPhotoFormat
         )
       )
       .get();
@@ -2357,8 +2398,8 @@ export const duplicateSession = os
     if (photoIds.length === 0) {
       throw new ORPCError("BAD_REQUEST", { message: "cullNoEligiblePhotos" });
     }
-    if (photoIds.length < 2) {
-      throw new Error("至少需要 2 张照片才能复制会话");
+    if (source.mode !== "curate" && photoIds.length < 2) {
+      throw new ORPCError("BAD_REQUEST", { message: "cullProject.pkNeedTwo" });
     }
     const sessionId = db.transaction(() => {
       const result = db
