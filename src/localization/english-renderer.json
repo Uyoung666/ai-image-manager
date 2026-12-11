@@ -26,6 +26,7 @@
     "photoSelection": "Photos included: {{count}}. Videos skipped: {{videos}}."
   },
   "animatedGif": "Animated GIF",
+  "gifFormat": "GIF",
   "gifHoverSetting": "Play GIFs on hover",
   "gifAutoplaySetting": "Play GIFs when opened",
   "gifLoopSetting": "Loop GIF playback",

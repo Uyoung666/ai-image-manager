@@ -1,6 +1,18 @@
 {
   "baselineRef": "v2.2.4",
   "reviews": {
+    "renderer.gifFormat": {
+      "sourceSha256": "76c664ef152e065922fed4727315d065b8fb1aed61015cdaef7bcfea3c58d5ab",
+      "reason": "GIF 是通用的文件格式缩写，缩略图标识保留原文。"
+    },
+    "renderer.searchSourceCount": {
+      "sourceSha256": "a1dba4fd334aab204515775f027b387494fa3c6a2ef11afb503196eb6b9af3d1",
+      "reason": "搜索结果类型与数量均由已本地化的插值提供，保留数字和表示下限的符号。"
+    },
+    "renderer.searchSourceCountPartial": {
+      "sourceSha256": "47e705904bd7a2bb4c1cee982a229d83d9bc7ad3059069fc86d16c6effaf785f",
+      "reason": "搜索结果类型与数量均由已本地化的插值提供，保留数字和表示下限的符号。"
+    },
     "renderer.appName": {
       "sourceSha256": "68c9649a610a7a19208afbc5d595b2389ad06163b0a3d80ad850e5a377f95901",
       "reason": "保留产品名称、标准缩写、模型标识、快捷键或仅含数字和插值的文案。"

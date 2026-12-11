@@ -151,6 +151,43 @@ function deferImageDecode(image: HTMLImageElement) {
 }
 
 describe("PhotoLightbox", () => {
+  it("labels GIF thumbnails independently of playback and keeps video and still markers distinct", () => {
+    const items = [
+      { filename: "still.jpg" },
+      { filename: "single.GIF", animationFrameCount: 1 },
+      { filename: "animated.GiF", animationFrameCount: 5 },
+      { filename: "legacy", format: "gif" },
+      { filename: "clip.mp4", mediaType: "video" as const },
+    ].map((item, index) => ({
+      ...photos[0],
+      ...item,
+      id: index + 1,
+      path: item.filename,
+      thumbnailPath: null,
+    }));
+    render(
+      <PhotoLightbox
+        initialIndex={0}
+        onClose={vi.fn()}
+        open
+        photos={items}
+        showThumbnailsInitially
+      />
+    );
+    for (const [index, item] of items.entries()) {
+      const thumbnail = screen.getByRole("button", {
+        name: `${index + 1}: ${item.filename}`,
+      });
+      if (index > 0 && index < 4) {
+        expect(thumbnail).toHaveTextContent("gifFormat");
+        expect(thumbnail.querySelector("img")).toBeNull();
+      } else {
+        expect(thumbnail).not.toHaveTextContent("gifFormat");
+      }
+      expect(Boolean(thumbnail.querySelector("svg"))).toBe(index === 4);
+    }
+  });
+
   it("keeps the windowed layout and focus when the fullscreen request is rejected", async () => {
     render(
       <PhotoLightbox

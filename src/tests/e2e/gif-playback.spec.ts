@@ -359,6 +359,13 @@ test("GIF search, gallery and lightbox previews fit the window size matrix", asy
         )
       )
       .toEqual([0, 0, 255, 255]);
+    const toggleStrip = page.getByRole("button", {
+      name: "显示/隐藏缩略图 (T)",
+    });
+    await toggleStrip.click();
+    const strip = page.locator("[data-lightbox-thumbnail-strip]");
+    const badges = strip.getByText("GIF", { exact: true });
+    await expect(badges).toHaveCount(2);
     for (const size of WINDOW_SIZES) {
       await app.evaluate(({ BrowserWindow }, bounds) => {
         BrowserWindow.getAllWindows()[0]?.setContentSize(
@@ -366,6 +373,8 @@ test("GIF search, gallery and lightbox previews fit the window size matrix", asy
           bounds.height
         );
       }, size);
+      await expect(badges.first()).toBeInViewport({ ratio: 1 });
+      await expect(badges.last()).toBeInViewport({ ratio: 1 });
       await expect(progress).toBeInViewport();
       await expect(
         page.getByRole("button", { name: "播放 GIF", exact: true })
@@ -373,6 +382,9 @@ test("GIF search, gallery and lightbox previews fit the window size matrix", asy
       await expectStableProgressBounds(progress);
     }
     await progress.focus();
+    await page.keyboard.press("Escape");
+    await expect(strip).toHaveCount(0);
+    await expect(canvas).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(canvas).toHaveCount(0);
 
@@ -389,6 +401,8 @@ test("GIF search, gallery and lightbox previews fit the window size matrix", asy
       name: "播放 GIF",
       exact: true,
     });
+    await toggleStrip.click();
+    await expect(badges.last()).toBeInViewport({ ratio: 1 });
     await expect(manualPlay).toBeInViewport();
     await manualPlay.click();
     await expect(canvas).toBeVisible();

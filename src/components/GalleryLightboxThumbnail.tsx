@@ -1,19 +1,19 @@
 import { Play } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { useGalleryThumbnail } from "@/hooks/useGalleryThumbnail";
-import type { MediaType } from "@/types/media";
 import {
   toGalleryThumbnailUrl,
   toLocalMediaUrl,
   toOriginalMediaUrl,
   toVideoCoverUrl,
 } from "@/utils/local-media-url";
+import { classifyMedia, type MediaFacts } from "@/utils/media-capabilities";
 
 export function GalleryLightboxThumbnail({
   photo,
 }: {
-  photo: {
+  photo: MediaFacts & {
     id: number;
-    mediaType?: MediaType;
     width: number;
     height: number;
     path: string;
@@ -21,7 +21,10 @@ export function GalleryLightboxThumbnail({
     thumbnailVersion?: string;
   };
 }) {
-  const isVideo = photo.mediaType === "video";
+  const { t } = useTranslation();
+  const kind = classifyMedia(photo);
+  const isVideo = kind === "video";
+  const isGif = kind.startsWith("gif-");
   const managed = !isVideo && Boolean(toGalleryThumbnailUrl(photo.id, 256));
   const image = useGalleryThumbnail({
     id: photo.id,
@@ -32,7 +35,7 @@ export function GalleryLightboxThumbnail({
     enabled: managed,
     priority: 1,
   });
-  let fallback = toOriginalMediaUrl(photo.path);
+  let fallback = isGif ? "" : toOriginalMediaUrl(photo.path);
   if (isVideo) {
     fallback = toVideoCoverUrl(photo.id, photo.thumbnailPath);
   } else if (photo.thumbnailPath) {
@@ -60,9 +63,15 @@ export function GalleryLightboxThumbnail({
           width={photo.width || undefined}
         />
       )}
-      {isVideo && (
+      {(isVideo || isGif) && (
         <span className="pointer-events-none absolute top-1 left-1 rounded bg-black/70 p-0.5 text-white">
-          <Play aria-hidden className="size-3" fill="currentColor" />
+          {isVideo ? (
+            <Play aria-hidden className="size-3" fill="currentColor" />
+          ) : (
+            <span className="block px-0.5 font-medium text-[10px] leading-3">
+              {t("gifFormat")}
+            </span>
+          )}
         </span>
       )}
     </div>

@@ -33,6 +33,7 @@
   "aboutProductPreview": "写真の重なりをプレビュー",
   "aboutProductPreviewHint": "クリックして写真を広げる・まとめる",
   "animatedGif": "アニメーション GIF",
+  "gifFormat": "GIF",
   "gifHoverSetting": "マウスを重ねたときに GIF を再生",
   "gifAutoplaySetting": "プレビューを開いたときに GIF を再生",
   "gifLoopSetting": "GIF を繰り返し再生",
