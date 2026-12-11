@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { gifFrameAt } from "@/utils/gif-timeline";
 import { prefersReducedMotion, useGifPreference } from "./use-gif-preferences";
 
@@ -39,7 +45,19 @@ function paintFrame(target: HTMLCanvasElement | null, frame: VideoFrame) {
   }
 }
 
+function subscribeMotion(listener: () => void) {
+  const query = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  query?.addEventListener?.("change", listener);
+  return () => query?.removeEventListener?.("change", listener);
+}
+
 export function useGifPlayer(url: string, autoAllowed: boolean) {
+  const [visible, setVisible] = useState(!document.hidden);
+  useEffect(() => {
+    const onVisibility = () => setVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
   const autoplay = useGifPreference("autoplay");
   const defaultLoop = useGifPreference("loop");
   const [requested, setRequested] = useState("");
@@ -58,13 +76,24 @@ export function useGifPlayer(url: string, autoAllowed: boolean) {
   useEffect(() => {
     loopRef.current = loop;
   }, [loop]);
+  const reduced = useSyncExternalStore(
+    subscribeMotion,
+    prefersReducedMotion,
+    () => false
+  );
+  useEffect(() => {
+    if (requested && requested !== url) {
+      setRequested("");
+    }
+  }, [requested, url]);
   const shouldStart =
-    (autoplay && autoAllowed && !prefersReducedMotion()) || requested === url;
+    visible && ((autoplay && autoAllowed && !reduced) || requested === url);
 
   useEffect(() => {
     if (!(url && shouldStart)) {
       return;
     }
+
     let data = { ...initialState, playing: true };
     let ends: number[] = [];
     let requestedFrame = -1;
@@ -182,6 +211,11 @@ export function useGifPlayer(url: string, autoAllowed: boolean) {
       fail();
     }
     return () => {
+      if (worker) {
+        worker.onmessage = null;
+        worker.onerror = null;
+        worker.onmessageerror = null;
+      }
       control.current = null;
       stopClock();
       worker?.terminate();

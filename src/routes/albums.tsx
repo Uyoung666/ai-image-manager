@@ -22,9 +22,13 @@ import { SmoothInput } from "@/components/ui/smooth-input";
 import { useRouteScrollRestoration } from "@/hooks/useRouteScrollRestoration";
 import { ipc } from "@/ipc/manager";
 import { getDateLocale } from "@/utils/date-locale";
-import { toLocalMediaUrl } from "@/utils/local-media-url";
+import {
+  toGalleryThumbnailUrl,
+  toLocalMediaUrl,
+} from "@/utils/local-media-url";
 
 interface AlbumInfo {
+  coverIsGif?: boolean;
   coverPhotoId: number | null;
   coverThumbnailPath?: string | null;
   createdAt: number;
@@ -49,14 +53,24 @@ function AlbumCover({
   album: AlbumInfo;
   coverPath?: string;
 }) {
-  if (coverPath) {
+  const gifCover =
+    album.coverIsGif && album.coverPhotoId
+      ? toGalleryThumbnailUrl(
+          album.coverPhotoId,
+          512,
+          coverPath || "gif-cover",
+          undefined,
+          true
+        )
+      : "";
+  if (coverPath || gifCover) {
     return (
       <img
         alt={album.name}
         className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.025]"
         draggable={false}
         height={400}
-        src={toLocalMediaUrl(coverPath)}
+        src={gifCover || toLocalMediaUrl(coverPath)}
         width={640}
       />
     );

@@ -35,9 +35,13 @@ export interface LightboxInfoPhoto extends VideoMetadata {
   width: number;
 }
 
-function GifInfoRows({ photo }: { photo: LightboxInfoPhoto }) {
+export function GifInfoRows({
+  photo,
+}: {
+  photo: Pick<LightboxInfoPhoto, "animationFrameCount" | "animationDurationMs">;
+}) {
   const { t, i18n } = useTranslation();
-  if ((photo.animationFrameCount ?? 0) <= 1) {
+  if ((photo.animationFrameCount ?? 0) < 1) {
     return null;
   }
   return (

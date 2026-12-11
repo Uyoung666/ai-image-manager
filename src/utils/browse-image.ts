@@ -7,6 +7,7 @@ import {
   toLocalMediaUrl,
   toOriginalMediaUrl,
 } from "./local-media-url";
+import { isGifPath } from "./media-capabilities";
 
 export interface BrowsePhoto extends LibraryPhotoStatus {
   height: number;
@@ -23,7 +24,7 @@ export interface ImageArea {
   width: number;
 }
 
-const SHOW_NATIVE = /\.(?:gif|svg|ico)$/i;
+const SHOW_NATIVE = /\.(?:svg|ico)$/i;
 const NATIVE_IMAGE = /\.(?:jpe?g|bmp|png|webp|avif)$/i;
 const JPEG = /\.jpe?g$/i;
 const DIRECT_JPEG_PIXELS = 16_000_000;
@@ -81,7 +82,7 @@ export function browseMedia(
         ),
     // Native JPEGs already load quickly. Reading them through a no-store fetch
     // would compete with the viewer without preparing a reusable preview.
-    prefetch: !(unavailable || animated || nativeJpeg),
+    prefetch: !(unavailable || animated || nativeJpeg || isGifPath(photo.path)),
     unavailable,
   };
 }

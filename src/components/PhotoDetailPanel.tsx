@@ -53,10 +53,17 @@ import {
   toGalleryThumbnailUrl,
   toLocalMediaUrl,
 } from "@/utils/local-media-url";
+import {
+  classifyMedia,
+  requiresStaticFrameWarning,
+} from "@/utils/media-capabilities";
 import { notifyTagsChanged } from "@/utils/tag-change-event";
+import { GifInfoRows } from "./LightboxInfoPanel";
 import { VideoDetails } from "./VideoPlayer";
 
 interface PhotoDetail extends LibraryPhotoStatus, VideoMetadata {
+  animationDurationMs?: number | null;
+  animationFrameCount?: number | null;
   fileDate?: number | null;
   filename: string;
   fileSize: number;
@@ -779,13 +786,20 @@ function ImageDetailPanel({
 
   const dirPath = displayPhoto.path.replace(DIRECTORY_PATH_REGEX, "");
   const unavailable = isLibrarySourceUnavailable(displayPhoto.sourceStatus);
-  const previewUrl = unavailable
-    ? toGalleryThumbnailUrl(displayPhoto.id, 512, "offline", undefined, true) ||
-      toLocalMediaUrl(displayPhoto.thumbnailPath)
-    : toLocalMediaUrl(
-        displayPhoto.thumbnailPath ?? displayPhoto.path,
-        displayPhoto.thumbnailPath ?? displayPhoto.thumbnailVersion
-      );
+  const gif = classifyMedia(displayPhoto).startsWith("gif-");
+  const previewUrl =
+    unavailable || gif
+      ? toGalleryThumbnailUrl(
+          displayPhoto.id,
+          512,
+          "offline",
+          undefined,
+          true
+        ) || toLocalMediaUrl(displayPhoto.thumbnailPath)
+      : toLocalMediaUrl(
+          displayPhoto.thumbnailPath ?? displayPhoto.path,
+          displayPhoto.thumbnailPath ?? displayPhoto.thumbnailVersion
+        );
 
   return (
     <div
@@ -932,6 +946,12 @@ function ImageDetailPanel({
                 label={t("fileSize")}
                 value={formatFileSize(displayPhoto.fileSize)}
               />
+              {gif && (
+                <>
+                  <InfoRow label={t("format")} value="GIF" />
+                  <GifInfoRows photo={displayPhoto} />
+                </>
+              )}
               {dateStr && <InfoRow label={t("dateTaken")} value={dateStr} />}
             </div>
           </section>
@@ -1220,7 +1240,16 @@ function ImageDetailPanel({
           </section>
 
           {/* EXIF and maker metadata */}
-          {loading ? (
+          {requiresStaticFrameWarning(displayPhoto) ||
+          (gif &&
+            !(
+              exif?.cameraModel ||
+              exif?.lensModel ||
+              exif?.focalLength ||
+              exif?.aperture ||
+              exif?.iso ||
+              exif?.shutterSpeed
+            )) ? null : loading ? (
             <section>
               <h4 className="mb-2 font-medium text-[11px] text-muted-foreground/70 uppercase tracking-wider">
                 {t("exifInfo")}

@@ -64,6 +64,7 @@ export function useGifHover(
     // Capture scroll events from the gallery's internal scroll container.
     window.addEventListener("scroll", abort, { capture: true, passive: true });
     window.addEventListener("blur", abort);
+    document.addEventListener("visibilitychange", abort);
     const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     const onMotionChange = (event: MediaQueryListEvent) => {
       if (event.matches) {
@@ -80,6 +81,7 @@ export function useGifHover(
       stop();
       window.removeEventListener("scroll", abort, true);
       window.removeEventListener("blur", abort);
+      document.removeEventListener("visibilitychange", abort);
       motion?.removeEventListener?.("change", onMotionChange);
       if (cancelOnInput) {
         window.removeEventListener("keydown", abort, true);
@@ -108,6 +110,7 @@ export function useGifHover(
       if (
         !(enabled && url && pointerType === "mouse") ||
         releaseCurrent === stop ||
+        document.hidden ||
         prefersReducedMotion()
       ) {
         return;
@@ -117,7 +120,7 @@ export function useGifHover(
       const id = ++generation.current;
       timer.current = setTimeout(() => {
         if (id === generation.current) {
-          if (prefersReducedMotion()) {
+          if (document.hidden || prefersReducedMotion()) {
             stop();
           } else {
             setPreview({ id, ready: false, url });

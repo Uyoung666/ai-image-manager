@@ -1,6 +1,11 @@
 import type { WanderPhoto, WanderSession } from "@/types/wander";
 import { preloadImagesWithConcurrency } from "@/utils/image-preloader";
-import { toLocalMediaUrl, toPreviewUrl } from "@/utils/local-media-url";
+import {
+  toBrowsePreviewUrl,
+  toLocalMediaUrl,
+  toPreviewUrl,
+} from "@/utils/local-media-url";
+import { isGifPath } from "@/utils/media-capabilities";
 
 const RAW_EXTENSION =
   /\.(?:cr2|cr3|nef|nrw|arw|srf|sr2|dng|orf|rw2|raf|pef|rwl|3fr|raw)$/i;
@@ -9,7 +14,19 @@ export interface PreparedWanderSession extends WanderSession {
   previews?: Record<number, string>;
 }
 
+export function wanderPoster(photo: WanderPhoto) {
+  return isGifPath(photo.path)
+    ? toBrowsePreviewUrl(photo.id, 2048, undefined, false, "gif-cover")
+    : undefined;
+}
 export function wanderPreviewCandidates(photo: WanderPhoto): string[] {
+  const poster = wanderPoster(photo);
+  if (poster) {
+    return [
+      poster,
+      ...(photo.thumbnailPath ? [toLocalMediaUrl(photo.thumbnailPath)] : []),
+    ];
+  }
   return [
     ...new Set(
       [

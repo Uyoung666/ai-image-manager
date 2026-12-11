@@ -20,7 +20,7 @@ it("chooses an image tier for the fitted photo in physical pixels", () => {
   expect(browseMedia(photo, area, 3).fit).toContain("edge=4096");
   expect(
     browseMedia({ ...photo, path: "C:/Photos/animation.gif" }, area, 1)
-  ).toMatchObject({ direct: true, prefetch: false });
+  ).toMatchObject({ direct: false, prefetch: false });
   expect(
     browseMedia(
       { ...photo, path: "C:/Photos/small.jpg", width: 256, height: 192 },

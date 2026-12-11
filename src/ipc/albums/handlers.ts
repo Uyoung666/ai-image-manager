@@ -13,6 +13,7 @@ import {
   getGalleryAlbumPage,
 } from "@/services/gallery-albums";
 import { gifMetadataColumns } from "@/services/gif-metadata";
+import { gifSource } from "@/services/media-eligibility";
 import {
   evaluateSmartAlbum,
   validateSmartRules,
@@ -169,11 +170,13 @@ export const listAlbums = os.input(ListAlbumsSchema).handler(({ input }) => {
     .filter((a) => a.coverPhotoId !== null)
     .map((a) => a.coverPhotoId as number);
 
+  const gifCovers = new Set<number>();
   const coverThumbnailMap = new Map<number, string>();
   if (coverIds.length > 0) {
     const coverRows = db
       .select({
         id: photos.id,
+        gif: gifSource,
         thumbnailPath: photos.thumbnailPath,
         path: photos.path,
       })
@@ -181,12 +184,18 @@ export const listAlbums = os.input(ListAlbumsSchema).handler(({ input }) => {
       .where(and(inArray(photos.id, coverIds), isNull(photos.deletedAt)))
       .all();
     for (const row of coverRows) {
-      coverThumbnailMap.set(row.id, row.thumbnailPath || row.path);
+      if (row.gif) {
+        gifCovers.add(row.id);
+      }
+      if (row.thumbnailPath || !row.gif) {
+        coverThumbnailMap.set(row.id, row.thumbnailPath || row.path);
+      }
     }
   }
 
   return list.map((album) => ({
     ...album,
+    coverIsGif: !!album.coverPhotoId && gifCovers.has(album.coverPhotoId),
     coverThumbnailPath: album.coverPhotoId
       ? (coverThumbnailMap.get(album.coverPhotoId) ?? null)
       : null,

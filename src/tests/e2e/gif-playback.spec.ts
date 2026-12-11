@@ -66,6 +66,7 @@ async function expectSearchGifPreview(app: ElectronApplication, page: Page) {
     }, size);
     await expect(first.getByText("GIF", { exact: true })).toBeInViewport();
     await expect(preview).toHaveCount(0);
+    await input.hover();
     await first.hover();
     await expect(preview).toHaveCount(1);
     await expect(preview).not.toHaveClass(LOADING_PREVIEW);
@@ -305,6 +306,44 @@ test("GIF search, gallery and lightbox previews fit the window size matrix", asy
     await expect(selectedPreview).toHaveCount(1);
     await cards.nth(1).hover();
     await expect(selectedPreview).toHaveCount(0);
+    await cards.nth(0).click({ button: "right" });
+    await expect(
+      page.getByRole("menuitem", { name: "复制静态画面" })
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(cards.nth(0)).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Control+Shift+E");
+    const output = page.getByRole("dialog", { name: "导出 1 张照片" });
+    const notice = output.getByText("其中 1 张动态 GIF 将生成静态画面", {
+      exact: false,
+    });
+    await expect(output).toBeVisible();
+    await expect(notice).toHaveCount(0);
+    await output.getByRole("button", { name: "JPEG 副本" }).click();
+    await expect(notice).toBeVisible();
+    await output.getByRole("button", { name: "原图", exact: true }).click();
+    await expect(notice).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(output).toHaveCount(0);
+    await page.keyboard.press("Control+Shift+C");
+    const convert = page.getByRole("dialog", {
+      name: "格式转换 (1 张)",
+      exact: true,
+    });
+    await expect(
+      convert.getByText("其中 1 张动态 GIF 将生成静态画面", { exact: false })
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(convert).toHaveCount(0);
+    await expect(cards.first()).toHaveAttribute("aria-selected", "true");
+    await cards.first().focus();
+    await page.keyboard.press("Space");
+    const quickGif = page.locator('canvas[data-quick-gif="true"]');
+    await expect(quickGif).toBeVisible();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(quickGif).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     await cards.nth(0).dblclick();
     const canvas = page.locator('canvas[data-gif-frame="true"]');
     await expect(canvas).toBeVisible();

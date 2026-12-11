@@ -32,6 +32,7 @@ import type {
 import { preloadImagesWithConcurrency } from "@/utils/image-preloader";
 import { preloadImageAsync, toLocalMediaUrl } from "@/utils/local-media-url";
 import { WanderParallax } from "./WanderParallax";
+import { wanderPoster } from "./wander-media";
 
 const INTRO_MS = 1200;
 const EXPOSURE_MS = 2000;
@@ -133,8 +134,10 @@ function WanderImageStack({
   const [previewReady, setPreviewReady] = useState(false);
 
   const previewSrc =
-    previewUrl ?? toLocalMediaUrl(photo.thumbnailPath ?? photo.path);
-  const fullSrc = toLocalMediaUrl(photo.path);
+    previewUrl ??
+    wanderPoster(photo) ??
+    toLocalMediaUrl(photo.thumbnailPath ?? photo.path);
+  const fullSrc = wanderPoster(photo) ?? toLocalMediaUrl(photo.path);
 
   return (
     <div
@@ -311,7 +314,9 @@ export function WanderOverlay({
         return existing;
       }
 
-      const previewUrl = kind === "preview" ? previews?.[item.id] : undefined;
+      const previewUrl =
+        wanderPoster(item) ??
+        (kind === "preview" ? previews?.[item.id] : undefined);
       const request = previewUrl
         ? preloadImagesWithConcurrency([previewUrl], WANDER_PRELOAD_CONCURRENCY)
             .then((result) => result.loaded > 0)
@@ -644,9 +649,10 @@ export function WanderOverlay({
             aria-hidden="true"
             className="h-full w-full scale-110 object-cover opacity-20 blur-3xl"
             height={currentPhoto.height || 1}
-            src={toLocalMediaUrl(
-              currentPhoto.thumbnailPath ?? currentPhoto.path
-            )}
+            src={
+              wanderPoster(currentPhoto) ??
+              toLocalMediaUrl(currentPhoto.thumbnailPath ?? currentPhoto.path)
+            }
             width={currentPhoto.width || 1}
           />
           <div className="absolute inset-0 bg-black/35" />
@@ -910,6 +916,8 @@ export function WanderOverlay({
             <ZoomableImage
               alt={inspectedPhoto.filename}
               filePath={inspectedPhoto.path}
+              originalUrl={wanderPoster(inspectedPhoto)}
+              previewUrl={wanderPoster(inspectedPhoto)}
             />
           </div>
         </div>

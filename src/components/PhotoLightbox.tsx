@@ -94,13 +94,13 @@ import {
   toGalleryThumbnailUrl,
   toLocalMediaUrl,
 } from "@/utils/local-media-url";
+import { requiresStaticFrameWarning } from "@/utils/media-capabilities";
 import { nextSlideshowIndex } from "@/utils/next-slideshow-index";
 
 const VIDEO_SEEK_DIRECTIONS: Record<string, -1 | 1 | undefined> = {
   ArrowLeft: -1,
   ArrowRight: 1,
 };
-const GIF_EXTENSION = /\.gif$/i;
 
 import { openLibraryVideo } from "@/actions/shell";
 import { VideoDetails, VideoPlayer } from "./VideoPlayer";
@@ -111,6 +111,9 @@ export interface LightboxPhoto extends LightboxInfoPhoto, LibraryPhotoStatus {
   thumbnailVersion?: string;
 }
 
+function canPreloadSequencePhoto(photo: LightboxPhoto) {
+  return photo.mediaType !== "video" && !requiresStaticFrameWarning(photo);
+}
 interface PhotoLightboxProps {
   autoPlay?: boolean;
   initialIndex: number;
@@ -355,20 +358,20 @@ export const PhotoLightbox = memo(function PhotoLightbox({
       ? browseMedia(photo, imageArea, dpr, repairKey === photoKey)
       : undefined;
   const dynamicGif =
-    !sequencePlayback &&
-    Boolean(
-      photo && GIF_EXTENSION.test(photo.path) && photo.animationFrameCount !== 1
-    );
+    !sequencePlayback && Boolean(photo && requiresStaticFrameWarning(photo));
   const gifUrl =
-    open && dynamicGif && !sourceUnavailable ? media?.original || "" : "";
+    open && dynamicGif && !sourceUnavailable && (!slideshowMode || playing)
+      ? media?.original || ""
+      : "";
   const gifPixels = (photo?.width ?? 0) * (photo?.height ?? 0);
   const gifWork = gifPixels * (photo?.animationFrameCount ?? 1);
   const gifAutoAllowed =
-    (photo?.fileSize ?? 0) <= 30 * 1024 ** 2 && gifWork <= 100_000_000;
+    (photo?.animationFrameCount ?? 0) > 1 &&
+    (photo?.fileSize ?? Number.POSITIVE_INFINITY) <= 30 * 1024 ** 2 &&
+    gifWork <= 100_000_000;
   const gifPlayer = useGifPlayer(gifUrl, gifAutoAllowed && !reduceMotion);
   const toggleGif = gifPlayer.toggle;
-  const useNativeGif = gifPlayer.failed && gifAutoAllowed && !reduceMotion;
-  const staticGif = dynamicGif && !useNativeGif;
+  const staticGif = dynamicGif;
   const fitSource =
     staticGif && photo
       ? toGalleryThumbnailUrl(
@@ -411,11 +414,15 @@ export const PhotoLightbox = memo(function PhotoLightbox({
   );
   const needsOriginal =
     !staticGif && wantsDetail && media?.original !== media?.fit;
-  const originalUrl =
-    sequencePlayback && sourceUnavailable && photo
-      ? toGalleryThumbnailUrl(photo.id, 1024, "offline", undefined, true) ||
-        legacyPreviewUrl
-      : media?.original || null;
+  let originalUrl = media?.original || null;
+  if (sequencePlayback && photo && requiresStaticFrameWarning(photo)) {
+    originalUrl = media?.fit ?? null;
+  }
+  if (sequencePlayback && sourceUnavailable && photo) {
+    originalUrl =
+      toGalleryThumbnailUrl(photo.id, 1024, "offline", undefined, true) ||
+      legacyPreviewUrl;
+  }
   const original = useLightboxImage({
     enabled:
       open &&
@@ -912,7 +919,7 @@ export const PhotoLightbox = memo(function PhotoLightbox({
       if (index === safeIndex || preloadedIndices.has(index)) {
         continue;
       }
-      if (photos[index].mediaType === "video") {
+      if (!canPreloadSequencePhoto(photos[index])) {
         continue;
       }
       preloadedIndices.add(index);
@@ -1403,6 +1410,7 @@ export const PhotoLightbox = memo(function PhotoLightbox({
         setPreviewMenu({
           open: true,
           photoPath: photo.path,
+          staticFrame: requiresStaticFrameWarning(photo),
           sourceUnavailable: isLibrarySourceUnavailable(photo.sourceStatus),
           x: event.clientX,
           y: event.clientY,
@@ -1717,7 +1725,11 @@ export const PhotoLightbox = memo(function PhotoLightbox({
                       )}
                       <MenuButton
                         icon={<ImageIcon className="h-4 w-4" />}
-                        label={t("copyImage")}
+                        label={t(
+                          requiresStaticFrameWarning(photo)
+                            ? "copyStaticFrame"
+                            : "copyImage"
+                        )}
                         onClick={async () => {
                           try {
                             const ok =

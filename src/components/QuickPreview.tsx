@@ -34,6 +34,7 @@ import {
   useBrowsePrefetch,
   useBrowseTiming,
 } from "@/hooks/use-browse-image";
+import { useGifPlayer } from "@/hooks/use-gif-player";
 import { useLightboxImage } from "@/hooks/use-lightbox-image";
 import { useModalFocusTrap } from "@/hooks/use-modal-focus-trap";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
@@ -51,13 +52,19 @@ import {
   getGalleryDataVersion,
   subscribeGalleryData,
 } from "@/utils/gallery-data-source";
-
 import { toVideoCoverUrl } from "@/utils/local-media-url";
+import {
+  classifyMedia,
+  requiresStaticFrameWarning,
+} from "@/utils/media-capabilities";
 
 interface QuickPreviewPhoto extends LibraryPhotoStatus {
+  animationFrameCount?: number | null;
   durationMs?: number | null;
   fileDate?: number | null;
   filename: string;
+  fileSize?: number | null;
+  format?: string | null;
   height: number;
   id: number;
   mediaType?: MediaType;
@@ -274,6 +281,7 @@ export function QuickPreview({
                 setPreviewMenu({
                   open: true,
                   photoPath: photo.path,
+                  staticFrame: requiresStaticFrameWarning(photo),
                   sourceUnavailable: isLibrarySourceUnavailable(
                     photo.sourceStatus
                   ),
@@ -465,6 +473,33 @@ function QuickVideoCover({ photo }: { photo: QuickPreviewPhoto }) {
 }
 
 // A new image identity owns fresh load/error state; late events cannot affect its successor.
+function fallbackSource(
+  photo: QuickPreviewPhoto,
+  media: ReturnType<typeof browseMedia>
+) {
+  return !requiresStaticFrameWarning(photo) &&
+    media.original &&
+    media.original !== media.fit
+    ? media.original
+    : null;
+}
+function useQuickGif(
+  photo: QuickPreviewPhoto,
+  ready: boolean,
+  media: ReturnType<typeof browseMedia>
+) {
+  const reduced = useReducedMotion();
+  const animate =
+    ready &&
+    !media.unavailable &&
+    classifyMedia(photo) === "gif-animated" &&
+    !reduced &&
+    (photo.fileSize ?? Number.POSITIVE_INFINITY) <= 30 * 1024 ** 2 &&
+    photo.width * photo.height * (photo.animationFrameCount ?? 0) <=
+      100_000_000;
+  const gif = useGifPlayer(animate ? media.original : "", animate);
+  return { animate, gif };
+}
 function QuickPreviewImage({
   photo,
   area,
@@ -484,6 +519,7 @@ function QuickPreviewImage({
   const [srcKey, setSrcKey] = useState(0);
   const media = browseMedia(photo, area, dpr, srcKey > 0);
   const ready = area.width > 0 && area.height > 0;
+  const { animate, gif } = useQuickGif(photo, ready, media);
   const fit = useLightboxImage({
     enabled: ready,
     photoId: photo.id,
@@ -494,7 +530,7 @@ function QuickPreviewImage({
     enabled: fit.error,
     photoId: photo.id,
     retry: srcKey,
-    src: media.original && media.original !== media.fit ? media.original : null,
+    src: fallbackSource(photo, media),
   });
   const placeholder = useBrowsePlaceholder(
     media.unavailable ? undefined : photo,
@@ -508,8 +544,8 @@ function QuickPreviewImage({
     retry: 0,
     src: placeholder,
   });
-  const loaded = fit.loaded || preview.loaded || fallback.loaded;
-  const clear = fit.loaded || fallback.loaded;
+  const loaded = gif.ready || fit.loaded || preview.loaded || fallback.loaded;
+  const clear = gif.ready || fit.loaded || fallback.loaded;
   const key = browsePhotoKey(photo);
   useLayoutEffect(() => {
     if (clear) {
@@ -517,6 +553,7 @@ function QuickPreviewImage({
     }
   }, [clear, key, onReady]);
   const imgError =
+    !gif.ready &&
     fit.error &&
     (!fallback.request.src || fallback.error) &&
     (!preview.request.src || preview.error);
@@ -555,7 +592,7 @@ function QuickPreviewImage({
           return (
             <img
               alt={frame.loaded ? photo.filename : ""}
-              className={`col-start-1 row-start-1 max-h-[72dvh] min-h-0 max-w-[90dvw] rounded-[8px] object-contain [@media(max-height:560px)]:max-h-[calc(100dvh-9rem)] ${frame.loaded ? "opacity-100" : "pointer-events-none opacity-0"}`}
+              className={`col-start-1 row-start-1 max-h-[72dvh] min-h-0 max-w-[90dvw] rounded-[8px] object-contain [@media(max-height:560px)]:max-h-[calc(100dvh-9rem)] ${frame.loaded && !gif.ready ? "opacity-100" : "pointer-events-none opacity-0"}`}
               data-browse-frame={frame === preview ? "placeholder" : "clear"}
               data-browse-visible={frame.loaded || undefined}
               draggable={!media.unavailable}
@@ -573,6 +610,15 @@ function QuickPreviewImage({
             />
           );
         })
+      )}
+      {animate && (
+        <canvas
+          aria-label={photo.filename}
+          className={`pointer-events-none col-start-1 row-start-1 max-h-[72dvh] max-w-[90dvw] rounded-[8px] object-contain [@media(max-height:560px)]:max-h-[calc(100dvh-9rem)] ${gif.ready ? "" : "opacity-0"}`}
+          data-quick-gif={gif.ready || undefined}
+          ref={gif.canvas}
+          role="img"
+        />
       )}
       {loaded && media.unavailable && (
         <p className="absolute bottom-2 rounded bg-popover/90 px-2 py-1 text-popover-foreground text-xs">
