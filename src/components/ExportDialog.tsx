@@ -29,14 +29,22 @@ import {
 import { PHOTO_ACTION_IMAGE_REQUIRED } from "@/types/media";
 import { DEFAULT_DELIVERY_DISCLOSURE } from "@/types/photo-delivery";
 import { getDateLocale } from "@/utils/date-locale";
+import type { PhotoActionScope } from "@/utils/media-capabilities";
+import { StaticOutputNotice } from "./StaticOutputNotice";
 
 interface ExportDialogProps {
   onClose: () => void;
   open: boolean;
   photoIds: number[];
+  scope?: PhotoActionScope;
 }
 
-export function ExportDialog({ open, onClose, photoIds }: ExportDialogProps) {
+export function ExportDialog({
+  open,
+  onClose,
+  photoIds,
+  scope,
+}: ExportDialogProps) {
   const { t, i18n } = useTranslation();
   const [format, setFormat] = useState<"original" | "compressed">("original");
   const [quality, setQuality] = useState(85);
@@ -191,6 +199,9 @@ export function ExportDialog({ open, onClose, photoIds }: ExportDialogProps) {
             {t("exportGalleryTitle")}
           </DialogDescription>
         </DialogHeader>
+        {format === "compressed" && (
+          <StaticOutputNotice ids={photoIds} scope={scope} />
+        )}
 
         <div>
           <label

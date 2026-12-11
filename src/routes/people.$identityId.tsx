@@ -39,6 +39,7 @@ import { Switch } from "@/components/ui/switch";
 import { useScrollPosition } from "@/contexts/ScrollPositionContext";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useModalFocusTrap } from "@/hooks/use-modal-focus-trap";
+import { usePhotoActionScope } from "@/hooks/use-photo-action-scope";
 import { usePhotoDeleteUndo } from "@/hooks/use-photo-delete-undo";
 import {
   getSequenceMemberIds,
@@ -52,6 +53,7 @@ import { ipc } from "@/ipc/manager";
 import { queryClient } from "@/providers/QueryProvider";
 import type { Photo } from "@/types/photo";
 import type { PhotoSequenceDetail } from "@/types/photo-sequence";
+import { requiresStaticFrameWarning } from "@/utils/media-capabilities";
 
 interface FaceInfo {
   bboxHeight: number;
@@ -360,6 +362,9 @@ function PersonDetailPage() {
   } = usePhotoSelection(routeKey, selectionPhotos, {
     ready: !sequenceView.sequencesLoading,
   });
+  const { scope: photoActions, runPhotoAction } =
+    usePhotoActionScope(selectedIds);
+  const [convertIds, setConvertIds] = useState<number[]>([]);
   selectionActionsRef.current = { clearSelection, removeFromSelection };
   const visibleSelectionIds = useMemo(
     () =>
@@ -470,6 +475,10 @@ function PersonDetailPage() {
         y: e.clientY,
         photoId: id,
         photoPath: path,
+        staticFrame: requiresStaticFrameWarning({
+          path: path ?? undefined,
+          animationFrameCount: Number(card.dataset.animationFrames),
+        }),
         isBatch,
         selectionCount: isBatch ? selectedIds.size : 1,
         sequenceMemberIds,
@@ -645,18 +654,24 @@ function PersonDetailPage() {
 
   // Batch actions
   function handleExportSelected() {
-    setExportIds(Array.from(selectedIds));
-    setExportDialogOpen(true);
+    runPhotoAction((ids) => {
+      setExportIds(ids);
+      setExportDialogOpen(true);
+    });
   }
 
   function handleUploadSelectedToCloud() {
-    setCloudUploadIds(Array.from(selectedIds));
-    setCloudUploadOpen(true);
+    runPhotoAction((ids) => {
+      setCloudUploadIds(ids);
+      setCloudUploadOpen(true);
+    });
   }
 
   function handleShareSelected() {
-    setShareIds(Array.from(selectedIds));
-    setShareDialogOpen(true);
+    runPhotoAction((ids) => {
+      setShareIds(ids);
+      setShareDialogOpen(true);
+    });
   }
 
   // Remove photo(s) from person identity
@@ -825,18 +840,16 @@ function PersonDetailPage() {
     maxWidth: number;
     outputDir: string;
   }) {
-    const ids = Array.from(selectedIds);
+    const ids = convertIds;
     try {
-      const result = await ipc.client.photos.convertPhotos({
+      const result = await photoOperationActions.convertPhotos({
         ids,
         format: options.format,
         quality: options.quality,
         maxWidth: options.maxWidth || undefined,
         outputDir: options.outputDir,
       });
-      const r = result as { converted: number; outputDir: string };
-      toast.success(t("toastConvertedCount", { count: r.converted }));
-      return r;
+      return result;
     } catch {
       toast.error(t("toastConvertFailed"));
       return { converted: 0, outputDir: options.outputDir };
@@ -911,7 +924,10 @@ function PersonDetailPage() {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === "C") {
         e.preventDefault();
         if (selectedIds.size > 0) {
-          setConvertDialogOpen(true);
+          runPhotoAction((ids) => {
+            setConvertIds(ids);
+            setConvertDialogOpen(true);
+          });
         }
         return;
       }
@@ -1016,6 +1032,7 @@ function PersonDetailPage() {
     selectionPhotos,
     selectedIds,
     renameDialogOpen,
+    runPhotoAction,
     convertDialogOpen,
     quickPreviewIndex,
     detailPhoto,
@@ -1269,24 +1286,35 @@ function PersonDetailPage() {
                 (id) => selectionPhotos.find((p) => p.id === id)?.isFavorite
               )
             }
+            cullEligibleCount={photoActions?.cullIds.length ?? 0}
             onAddToAlbum={() => {
               setAddToAlbumIds(Array.from(selectedIds));
               setAddToAlbumOpen(true);
             }}
             onClearSelection={clearSelection}
-            onConvert={() => setConvertDialogOpen(true)}
+            onConvert={
+              photoActions?.imageIds.length
+                ? () =>
+                    runPhotoAction((ids) => {
+                      setConvertIds(ids);
+                      setConvertDialogOpen(true);
+                    })
+                : undefined
+            }
             onDelete={handleDeleteSelected}
-            onExport={handleExportSelected}
+            onExport={
+              photoActions?.imageIds.length ? handleExportSelected : undefined
+            }
             onRename={() => setRenameDialogOpen(true)}
             onSelectAll={selectAllVisible}
-            onShare={handleShareSelected}
-            onStartCull={() => {
-              const ids = Array.from(selectedIds);
-              if (ids.length < 2) {
-                return;
-              }
-              setCullPhotoIds(ids);
-            }}
+            onShare={
+              photoActions?.imageIds.length ? handleShareSelected : undefined
+            }
+            onStartCull={
+              photoActions?.cullIds.length
+                ? () => runPhotoAction(setCullPhotoIds, "cullIds")
+                : undefined
+            }
             onToggleFavorite={() => {
               const ids = [...selectedIds];
               const allFav = ids.every(
@@ -1337,9 +1365,13 @@ function PersonDetailPage() {
                 })
                 .catch(() => undefined);
             }}
-            onUploadToCloud={handleUploadSelectedToCloud}
+            onUploadToCloud={
+              photoActions?.imageIds.length
+                ? handleUploadSelectedToCloud
+                : undefined
+            }
             selectedCount={selectedIds.size}
-            selectedIds={Array.from(selectedIds)}
+            selectedIds={photoActions?.imageIds}
             selectionScopeLabel={t(
               sequenceView.mode === "sequences"
                 ? "selectAllSequenceFrames"
@@ -1347,6 +1379,7 @@ function PersonDetailPage() {
               { count: visibleSelectionIds.length }
             )}
             selectionTotal={visibleSelectionIds.length}
+            skippedVideoCount={photoActions?.videoCount}
           />
         </div>
         {(sequenceView.selectedSequence || detailPhoto) && (
@@ -1495,7 +1528,11 @@ function PersonDetailPage() {
       )}
 
       <PhotoContextMenu
-        menu={ctxMenu}
+        menu={{
+          ...ctxMenu,
+          imageCount: photoActions?.imageIds.length ?? 0,
+          videoCount: photoActions?.videoCount,
+        }}
         onAddToAlbum={handleAddToAlbum}
         onBatchAddToAlbum={() => {
           setAddToAlbumIds(Array.from(selectedIds));
@@ -1596,6 +1633,7 @@ function PersonDetailPage() {
         }}
         open={exportDialogOpen}
         photoIds={exportIds}
+        scope={photoActions}
       />
 
       <BatchRenameDialog
@@ -1612,7 +1650,9 @@ function PersonDetailPage() {
         onClose={() => setConvertDialogOpen(false)}
         onConvert={handleConvertSelected}
         open={convertDialogOpen}
-        photoCount={selectedIds.size}
+        photoCount={convertIds.length}
+        photoIds={convertIds}
+        scope={photoActions}
       />
 
       <CloudUploadDialog
@@ -1631,6 +1671,7 @@ function PersonDetailPage() {
         }}
         open={shareDialogOpen}
         photoIds={shareIds}
+        scope={photoActions}
       />
 
       {/* Confirm dialogs */}

@@ -202,9 +202,7 @@ export function useHomePhotoActions({
         maxWidth: options.maxWidth || undefined,
         outputDir: options.outputDir,
       });
-      const r = result as { converted: number; outputDir: string };
-      toast.success(t("toastConvertedCount", { count: r.converted }));
-      return r;
+      return result;
     } catch {
       toast.error(t("toastConvertFailed"));
       return { converted: 0, outputDir: options.outputDir };

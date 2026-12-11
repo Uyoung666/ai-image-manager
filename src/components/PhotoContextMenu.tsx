@@ -31,6 +31,7 @@ interface MenuState {
   photoPath: string | null;
   selectionCount: number;
   sequenceMemberIds?: number[];
+  staticFrame?: boolean;
   video?: boolean;
   videoCount?: number;
   x: number;
@@ -373,7 +374,7 @@ export function PhotoContextMenu({
             type="button"
           >
             <Image className="h-3.5 w-3.5 flex-shrink-0" />
-            {t("copyImage")}
+            {t(menu.staticFrame ? "copyStaticFrame" : "copyImage")}
           </button>
         </IconMotionTrigger>
       )}

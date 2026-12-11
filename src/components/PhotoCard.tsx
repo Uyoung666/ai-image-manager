@@ -742,6 +742,7 @@ export const PhotoCard = memo(function PhotoCard({
       aria-selected={isSelected}
       className={`group relative w-full cursor-pointer overflow-hidden rounded-[8px] bg-muted transition-[transform,opacity,box-shadow] duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${cardStateClass} ${recentlyViewedClass}
       `}
+      data-animation-frames={animationFrameCount ?? undefined}
       data-browse-source={browsePhotoKey({
         id,
         path,

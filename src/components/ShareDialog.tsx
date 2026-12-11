@@ -38,6 +38,8 @@ import {
 import { PHOTO_ACTION_IMAGE_REQUIRED } from "@/types/media";
 import { DEFAULT_DELIVERY_DISCLOSURE } from "@/types/photo-delivery";
 import { getDateLocale } from "@/utils/date-locale";
+import type { PhotoActionScope } from "@/utils/media-capabilities";
+import { StaticOutputNotice } from "./StaticOutputNotice";
 
 interface CloudConfig {
   id: number;
@@ -49,6 +51,7 @@ interface ShareDialogProps {
   onClose: () => void;
   open: boolean;
   photoIds: number[];
+  scope?: PhotoActionScope;
 }
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -58,7 +61,12 @@ const PROVIDER_LABELS: Record<string, string> = {
 
 type ConfigLoadState = "loading" | "error" | "loaded";
 
-export function ShareDialog({ open, onClose, photoIds }: ShareDialogProps) {
+export function ShareDialog({
+  open,
+  onClose,
+  photoIds,
+  scope,
+}: ShareDialogProps) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const [configs, setConfigs] = useState<CloudConfig[]>([]);
@@ -341,6 +349,7 @@ export function ShareDialog({ open, onClose, photoIds }: ShareDialogProps) {
             {t("shareDescription", { count: photoIds.length })}
           </DialogDescription>
         </DialogHeader>
+        {!result && <StaticOutputNotice ids={photoIds} scope={scope} />}
 
         {result ? (
           <div className="space-y-4">

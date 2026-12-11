@@ -11,6 +11,7 @@ interface PreviewMenuState {
   open: boolean;
   photoPath: string | null;
   sourceUnavailable?: boolean;
+  staticFrame?: boolean;
   x: number;
   y: number;
 }
@@ -142,7 +143,7 @@ export function PreviewContextMenu({
           type="button"
         >
           <Image className="h-3.5 w-3.5 flex-shrink-0" />
-          {t("copyImage")}
+          {t(menu.staticFrame ? "copyStaticFrame" : "copyImage")}
         </button>
       </IconMotionTrigger>
       <IconMotionTrigger asChild disabled={!menu.photoPath}>

@@ -21,7 +21,22 @@ export function usePhotoActionScope(selectedIds: ReadonlySet<number>) {
         return;
       }
       const targets = scope[kind];
-      if (scope.videoCount) {
+      if (kind === "cullIds" && (scope.videoCount || scope.gifCount)) {
+        toast.info(
+          [
+            t("cullMixedSelection", {
+              total: scope.selectedCount,
+              count: targets.length,
+            }),
+            scope.gifCount ? t("skipGifCount", { count: scope.gifCount }) : "",
+            scope.videoCount
+              ? t("skipVideoCount", { count: scope.videoCount })
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" ")
+        );
+      } else if (scope.videoCount) {
         toast.info(
           t("video.photoSelection", {
             count: targets.length,

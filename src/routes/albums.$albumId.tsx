@@ -45,6 +45,7 @@ import { useSequenceClickFocusRequest } from "@/hooks/useSequenceClickFocusReque
 import { ipc } from "@/ipc/manager";
 import { queryClient } from "@/providers/QueryProvider";
 import type { PhotoSequenceDetail } from "@/types/photo-sequence";
+import { requiresStaticFrameWarning } from "@/utils/media-capabilities";
 
 const GRID_SORT_FIELD_KEY = "album_grid_sort_field";
 const GRID_SORT_ORDER_KEY = "album_grid_sort_order";
@@ -693,6 +694,10 @@ function AlbumDetailPage() {
         y: e.clientY,
         photoId: id,
         photoPath: path,
+        staticFrame: requiresStaticFrameWarning({
+          path: path ?? undefined,
+          animationFrameCount: Number(card.dataset.animationFrames),
+        }),
         video: card.dataset.mediaType === "video",
         isBatch,
         selectionCount: isBatch ? selectedIds.size : 1,
@@ -794,9 +799,7 @@ function AlbumDetailPage() {
         maxWidth: options.maxWidth || undefined,
         outputDir: options.outputDir,
       });
-      const r = result as { converted: number; outputDir: string };
-      toast.success(t("toastConvertedCount", { count: r.converted }));
-      return r;
+      return result;
     } catch {
       toast.error(t("toastConvertFailed"));
       return { converted: 0, outputDir: options.outputDir };
@@ -1574,6 +1577,7 @@ function AlbumDetailPage() {
         }}
         open={exportDialogOpen}
         photoIds={exportIds}
+        scope={photoActions}
       />
 
       <BatchRenameDialog
@@ -1591,6 +1595,8 @@ function AlbumDetailPage() {
         onConvert={handleConvertSelected}
         open={convertIds.length > 0}
         photoCount={convertIds.length}
+        photoIds={convertIds}
+        scope={photoActions}
       />
 
       <CloudUploadDialog
@@ -1609,6 +1615,7 @@ function AlbumDetailPage() {
         }}
         open={shareDialogOpen}
         photoIds={shareIds}
+        scope={photoActions}
       />
 
       <ConfirmDialog

@@ -2571,7 +2571,16 @@ i18n.use(initReactI18next).init({
         gifPlay: "播放 GIF",
         gifPause: "暂停 GIF",
         gifProgress: "GIF 播放进度",
-        gifStaticConversion: "将动态 GIF 转为这些格式时，只保留第一帧。",
+        gifStaticConversion:
+          "其中 {{count}} 张动态 GIF 将生成静态画面，不保留动画。原文件保持不变。",
+        gifUnknownConversion:
+          "{{count}} 张 GIF 的帧数尚未确认，输出仅保留静态画面。",
+        copyStaticFrame: "复制静态画面",
+        cullMixedSelection: "已选择 {{total}} 项，{{count}} 张照片可参与选片。",
+        skipGifCount: "已跳过 {{count}} 张 GIF。",
+        skipVideoCount: "已跳过 {{count}} 个视频。",
+        convertIncomplete:
+          "失败 {{failed}} 项，跳过 {{skipped}} 项。请检查文件可用性、有效画面和目标文件名冲突。",
         gifFrames: "动画帧数",
         gifDuration: "动画时长",
         gifPlaybackUnavailable: "无法加载 GIF 播放控制",

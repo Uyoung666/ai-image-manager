@@ -91,6 +91,7 @@ import {
   cancelGalleryViewTransition,
   startGalleryViewTransition,
 } from "@/utils/gallery-view-transition";
+import { requiresStaticFrameWarning } from "@/utils/media-capabilities";
 import {
   getSearchWithoutTime,
   type SavedSearchRestorePlan,
@@ -2269,6 +2270,10 @@ function HomePage() {
         y: e.clientY,
         photoId: id,
         photoPath: path,
+        staticFrame: requiresStaticFrameWarning({
+          path: path ?? undefined,
+          animationFrameCount: Number(card.dataset.animationFrames),
+        }),
         video: card.dataset.mediaType === "video",
         isBatch,
         selectionCount: isBatch ? selectedIds.size : 1,
@@ -3060,6 +3065,8 @@ function HomePage() {
           onConvert: handleConvertSelected,
           open: convertIds.length > 0,
           photoCount: convertIds.length,
+          photoIds: convertIds,
+          scope: photoActions,
         }}
         cull={{
           onClose: () => setCullPhotoIds([]),
@@ -3089,6 +3096,7 @@ function HomePage() {
           onClose: () => setExportDialogOpen(false),
           open: exportDialogOpen,
           photoIds: exportIds,
+          scope: photoActions,
         }}
         rename={{
           onClose: () => {
@@ -3108,6 +3116,7 @@ function HomePage() {
           onClose: () => setShareDialogOpen(false),
           open: shareDialogOpen,
           photoIds: shareIds,
+          scope: photoActions,
         }}
         upload={{
           onClose: () => setCloudUploadOpen(false),

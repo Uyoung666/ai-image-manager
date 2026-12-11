@@ -19,10 +19,14 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { ipc } from "@/ipc/manager";
+import type { PhotoActionScope } from "@/utils/media-capabilities";
+import { StaticOutputNotice } from "./StaticOutputNotice";
 
 interface ConvertResult {
   converted: number;
+  failed?: number;
   outputDir: string;
+  skipped?: number;
 }
 
 interface FormatConvertDialogProps {
@@ -35,6 +39,8 @@ interface FormatConvertDialogProps {
   }) => Promise<ConvertResult>;
   open: boolean;
   photoCount: number;
+  photoIds?: number[];
+  scope?: PhotoActionScope;
 }
 
 const FORMATS: Array<{
@@ -53,6 +59,8 @@ export function FormatConvertDialog({
   onConvert,
   open,
   photoCount,
+  photoIds,
+  scope,
 }: FormatConvertDialogProps) {
   const { t } = useTranslation();
   const [format, setFormat] = useState<FormatConvertFormat>(
@@ -155,6 +163,14 @@ export function FormatConvertDialog({
           <>
             <div className="flex items-center gap-2 text-[14px] text-success">
               {t("convertSuccessCount", { count: result.converted })}
+              {!!(result.failed || result.skipped) && (
+                <span className="block text-destructive">
+                  {t("convertIncomplete", {
+                    failed: result.failed ?? 0,
+                    skipped: result.skipped ?? 0,
+                  })}
+                </span>
+              )}
             </div>
             <div className="min-w-0 text-[12px] text-muted-foreground">
               {t("outputDir")}:{" "}
@@ -188,9 +204,7 @@ export function FormatConvertDialog({
               >
                 {t("targetFormat")}
               </label>
-              <p className="mb-2 text-muted-foreground text-xs">
-                {t("gifStaticConversion")}
-              </p>
+              <StaticOutputNotice ids={photoIds} scope={scope} />
               <div
                 className="grid grid-cols-[repeat(auto-fit,minmax(min(10rem,100%),1fr))] gap-2"
                 id="convert-format"
