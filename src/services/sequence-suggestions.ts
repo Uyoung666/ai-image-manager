@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, notInArray } from "drizzle-orm";
 import { getDatabase } from "@/db";
 import {
   advancedExifData,
@@ -11,8 +11,10 @@ import {
 } from "@/db/schema";
 import { hammingDistance } from "@/services/bk-tree";
 import { getFolderSubtreeIds } from "@/services/folder-hierarchy";
+import { staticEligible } from "@/services/media-eligibility";
 import {
   getPhotoSequenceRevision,
+  mixedSequenceIds,
   notifySequencesChanged,
   readCaptureMetadata,
 } from "@/services/photo-sequences";
@@ -51,6 +53,7 @@ function loadSegments(db: Database, folderId?: number) {
     .where(
       and(
         eq(photoSequences.type, "timelapse"),
+        notInArray(photoSequences.id, mixedSequenceIds(db)),
         folderIds ? inArray(photoSequences.folderId, folderIds) : undefined
       )
     )
@@ -87,7 +90,8 @@ function loadSegments(db: Database, folderId?: number) {
           photoSequenceMembers.sequenceId,
           sequences.map((sequence) => sequence.id)
         ),
-        isNull(photos.deletedAt)
+        isNull(photos.deletedAt),
+        staticEligible
       )
     )
     .orderBy(asc(photoSequenceMembers.position))

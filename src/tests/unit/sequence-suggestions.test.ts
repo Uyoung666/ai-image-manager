@@ -235,6 +235,25 @@ describe("sequence suggestion lifecycle", () => {
 });
 
 describe("sequence identity, order and rebuild consistency", () => {
+  it("leaves historical mixed sequences intact without suggesting or rebuilding their eligible subset", async () => {
+    const ids = segment(1, 0);
+    segment(2, 50_000);
+    sqlite.exec(
+      "UPDATE photos SET format='gif', animation_frame_count=2 WHERE id=12"
+    );
+    expect(refreshSequenceSuggestions()).toEqual([]);
+    await expect(
+      call(createSequence, { type: "burst", photoIds: [12, 20] })
+    ).rejects.toThrow();
+    expect(rebuildPhotoSequences(1).processed).toBe(6);
+    expect(
+      sqlite
+        .prepare(
+          "SELECT photo_id FROM photo_sequence_members WHERE sequence_id=1 ORDER BY position"
+        )
+        .all()
+    ).toEqual(ids.map((photo_id) => ({ photo_id })));
+  });
   it("preserves unchanged IDs and matches the parent-scope preview", () => {
     segment(1, 0);
     segment(2, 100_000, 3);

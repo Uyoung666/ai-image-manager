@@ -53,6 +53,8 @@ beforeAll(() => {
       file_size INTEGER,
       animation_duration_ms INTEGER,
       animation_frame_count INTEGER,
+      content_revision INTEGER NOT NULL DEFAULT 0,
+      metadata_revision INTEGER NOT NULL DEFAULT 0,
       animation_loop_count INTEGER,
       file_date INTEGER,
       width INTEGER,

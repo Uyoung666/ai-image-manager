@@ -7,6 +7,7 @@ import {
   photoSequences,
   photos,
 } from "@/db/schema";
+import { staticEligible } from "@/services/media-eligibility";
 import { readCaptureMetadata } from "@/services/photo-sequences";
 
 export function sequenceMembers(
@@ -64,7 +65,9 @@ export function insertManualSequence(
   const active = db
     .select({ id: photos.id })
     .from(photos)
-    .where(and(inArray(photos.id, ids), isNull(photos.deletedAt)))
+    .where(
+      and(inArray(photos.id, ids), isNull(photos.deletedAt), staticEligible)
+    )
     .all();
   const claimed = db
     .select({ id: photoSequenceMembers.photoId })

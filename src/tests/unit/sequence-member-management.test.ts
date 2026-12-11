@@ -1,4 +1,5 @@
 /** @vitest-environment node */
+import { call } from "@orpc/server";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +11,10 @@ vi.mock("@/db", () => ({
   getDatabase: () => testDatabase,
 }));
 
-import { updateSequenceMembersInPlace } from "@/ipc/photos/handlers/sequences";
+import {
+  keepSequencePhotos,
+  updateSequenceMembersInPlace,
+} from "@/ipc/photos/handlers/sequences";
 import { cleanupDeletedPhotoSequenceMembers } from "@/services/photo-sequences";
 
 beforeEach(() => {
@@ -177,4 +181,26 @@ describe("sequence member management", () => {
       representative_photo_id: 1,
     });
   });
+});
+
+it("refuses to clean animated members from a historical burst", async () => {
+  sqlite.exec(`
+ ALTER TABLE photos ADD COLUMN media_type TEXT DEFAULT 'image';
+ ALTER TABLE photos ADD COLUMN format TEXT;
+ ALTER TABLE photos ADD COLUMN animation_frame_count INTEGER;
+ ALTER TABLE photos ADD COLUMN source_status TEXT DEFAULT 'available';
+ ALTER TABLE photos ADD COLUMN content_revision INTEGER DEFAULT 1;
+ ALTER TABLE photos ADD COLUMN metadata_revision INTEGER DEFAULT 1;
+ UPDATE photos SET filename='motion.GiF',animation_frame_count=3 WHERE id=3;
+ `);
+  await expect(
+    call(keepSequencePhotos, {
+      id: 10,
+      scopePhotoIds: [1, 2, 3],
+      keepPhotoIds: [1],
+    })
+  ).rejects.toThrow("Sequence scope is stale");
+  expect(
+    sqlite.prepare("SELECT id FROM photos WHERE deleted_at IS NOT NULL").all()
+  ).toEqual([]);
 });

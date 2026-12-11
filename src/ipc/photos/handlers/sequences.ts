@@ -24,6 +24,7 @@ import {
 import { invalidateCountCache } from "@/ipc/photos/handlers/listing";
 import { getGalleryAlbumMemberIds } from "@/services/gallery-albums";
 import { gifMetadataColumns } from "@/services/gif-metadata";
+import { staticEligible } from "@/services/media-eligibility";
 import {
   getSequenceFolderIds,
   notifySequencesChanged,
@@ -517,7 +518,13 @@ export const createSequence = os
       .from(photos)
       .leftJoin(exifData, eq(exifData.photoId, photos.id))
       .leftJoin(advancedExifData, eq(advancedExifData.photoId, photos.id))
-      .where(and(inArray(photos.id, input.photoIds), isNull(photos.deletedAt)))
+      .where(
+        and(
+          inArray(photos.id, input.photoIds),
+          isNull(photos.deletedAt),
+          staticEligible
+        )
+      )
       .all();
     if (
       new Set(input.photoIds).size !== input.photoIds.length ||
@@ -627,6 +634,7 @@ export const setSequenceRepresentative = os
         and(
           eq(photoSequenceMembers.sequenceId, input.id),
           eq(photoSequenceMembers.photoId, input.photoId),
+          staticEligible,
           isNull(photos.deletedAt)
         )
       )
@@ -652,6 +660,14 @@ export const updateSequenceMembers = os
   .handler(({ input }) => {
     const db = getDatabase();
     const oldMemberIds = activeSequenceMemberIds(db, input.id);
+    const eligible = db
+      .select({ id: photos.id })
+      .from(photos)
+      .where(and(inArray(photos.id, input.photoIds), staticEligible))
+      .all();
+    if (eligible.length !== input.photoIds.length) {
+      throw new Error("Invalid sequence members");
+    }
     const retainedIds = new Set(input.photoIds);
     const removedIds = oldMemberIds.filter((id) => !retainedIds.has(id));
     const result = db.transaction(() => {
@@ -768,6 +784,14 @@ export const keepSequencePhotos = os
     ) {
       throw new Error("Keep and scope photos must belong to this sequence");
     }
+    const allowed = db
+      .select({ id: photos.id })
+      .from(photos)
+      .where(and(inArray(photos.id, scopeIds), staticEligible))
+      .all();
+    if (allowed.length !== scopeIds.length) {
+      throw new Error("Sequence scope is stale");
+    }
     const keepIdSet = new Set(keepIds);
     const deleteIds = scopeIds.filter((id) => !keepIdSet.has(id));
     if (deleteIds.length === 0) {
@@ -831,6 +855,7 @@ export const recommendSequenceRepresentative = os
         and(
           eq(photoSequenceMembers.sequenceId, input.id),
           isNull(photos.deletedAt),
+          staticEligible,
           input.photoIds?.length
             ? inArray(photos.id, input.photoIds)
             : undefined

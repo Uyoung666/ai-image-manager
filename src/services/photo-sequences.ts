@@ -6,6 +6,7 @@ import {
   isNotNull,
   isNull,
   notInArray,
+  or,
   sql,
 } from "drizzle-orm";
 import { BrowserWindow } from "electron";
@@ -23,6 +24,7 @@ import { invalidateCountCache } from "@/ipc/photos/handlers/listing";
 import { normalizeAdvancedExif } from "@/services/advanced-exif-normalizer";
 import { hammingDistance } from "@/services/bk-tree";
 import { getFolderSubtreeIds } from "@/services/folder-hierarchy";
+import { staticEligible } from "@/services/media-eligibility";
 import { getSequenceDetectionSettings } from "@/services/sequence-detection-settings";
 import { getSetting, setSetting } from "@/services/settings-manager";
 import type { SequenceChangeEvent } from "@/types/photo-sequence";
@@ -528,6 +530,16 @@ export function getSequenceFolderIds(db: Database, folderId?: number) {
       );
 }
 
+// Preserve legacy mixed sequences as a unit. Rebuilding their eligible subset
+// would otherwise detach historical members or assign photos to two groups.
+export function mixedSequenceIds(db: Database) {
+  return db
+    .select({ id: photoSequenceMembers.sequenceId })
+    .from(photoSequenceMembers)
+    .innerJoin(photos, eq(photos.id, photoSequenceMembers.photoId))
+    .where(and(isNull(photos.deletedAt), sql`NOT ${staticEligible}`));
+}
+
 function automaticSequences(db: Database, folderId?: number) {
   const folderIds = getSequenceFolderIds(db, folderId);
   return db
@@ -537,6 +549,7 @@ function automaticSequences(db: Database, folderId?: number) {
       and(
         eq(photoSequences.source, "auto"),
         eq(photoSequences.userLocked, false),
+        notInArray(photoSequences.id, mixedSequenceIds(db)),
         folderIds ? inArray(photoSequences.folderId, folderIds) : undefined
       )
     )
@@ -659,30 +672,30 @@ function persistDetectedSequences(
 function loadSequenceCandidates(db: Database, folderId?: number) {
   const excludedIds = db
     .select({ photoId: photoSequenceExclusions.photoId })
-    .from(photoSequenceExclusions)
-    .all()
-    .map((row) => row.photoId);
-  const lockedSequencePhotoIds = db
+    .from(photoSequenceExclusions);
+  const protectedMembers = db
     .select({ photoId: photoSequenceMembers.photoId })
     .from(photoSequenceMembers)
     .innerJoin(
       photoSequences,
       eq(photoSequences.id, photoSequenceMembers.sequenceId)
     )
-    .where(eq(photoSequences.userLocked, true))
-    .all()
-    .map((row) => row.photoId);
-  const unavailableIds = [
-    ...new Set([...excludedIds, ...lockedSequencePhotoIds]),
+    .where(
+      or(
+        eq(photoSequences.userLocked, true),
+        inArray(photoSequences.id, mixedSequenceIds(db))
+      )
+    );
+  const conditions = [
+    isNull(photos.deletedAt),
+    staticEligible,
+    notInArray(photos.id, excludedIds),
+    notInArray(photos.id, protectedMembers),
   ];
-  const conditions = [isNull(photos.deletedAt), eq(photos.mediaType, "image")];
   if (folderId != null) {
     conditions.push(
       inArray(photos.folderId, getSequenceFolderIds(db, folderId) ?? [folderId])
     );
-  }
-  if (unavailableIds.length) {
-    conditions.push(notInArray(photos.id, unavailableIds));
   }
   const rows = db
     .select({
