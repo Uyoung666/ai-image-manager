@@ -3,6 +3,14 @@ import { classifyMedia, type MediaFacts } from "./media-capabilities";
 
 type MediaItem = MediaFacts & { id: number };
 
+export function detailLabel(item: MediaFacts) {
+  const kind = classifyMedia(item);
+  if (kind === "video") {
+    return "mediaText.videoDetail";
+  }
+  return kind === "still" ? "photoDetail" : "mediaText.gifDetail";
+}
+
 export function navigationLabel(
   t: TFunction,
   item: MediaFacts,

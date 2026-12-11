@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ConfirmDeleteDialog } from "@/components/ConfirmDeleteDialog";
+import { LightboxInfoPanel } from "@/components/LightboxInfoPanel";
 import i18n from "@/localization/i18n";
 import { countMedia, deleteTarget, mediaCount } from "@/utils/media-labels";
 
@@ -53,4 +54,39 @@ describe("media operation labels", () => {
     expect(dialog).toHaveTextContent("1 张照片、1 个视频、1 个 GIF");
     expect(dialog).toHaveTextContent("30 天内可恢复");
   });
+});
+
+it("keeps portrait video facts in the resizable lightbox panel and resets missing metadata", async () => {
+  await i18n.changeLanguage("zh");
+  const photo = {
+    mediaType: "video" as const,
+    id: 8,
+    width: 720,
+    height: 1280,
+    filename: `${"长".repeat(120)}.mp4`,
+    path: `C:/${"视频/".repeat(80)}clip.mp4`,
+    fileSize: 1024,
+    format: "mp4",
+    durationMs: 10_000,
+    frameRate: 24,
+    videoCodec: "hvc1",
+    audioCodec: "mp4a",
+  };
+  const props = { onClose: vi.fn(), onOpenExplorer: vi.fn() };
+  const view = render(<LightboxInfoPanel {...props} photo={photo} />);
+  const panel = screen.getByRole("complementary", { name: "视频详情" });
+  expect(panel).toHaveStyle({ width: "340px" });
+  expect(panel).toHaveTextContent("00:10 · 720 × 1280 · 24 fps");
+  expect(panel).toHaveTextContent("MP4 · 1 KiB");
+  expect(screen.getByText("HEVC (hvc1)")).not.toBeVisible();
+  fireEvent.click(screen.getByText("技术信息"));
+  expect(screen.getByText("mp4a")).toBeVisible();
+  view.rerender(
+    <LightboxInfoPanel
+      {...props}
+      photo={{ ...photo, id: 9, videoCodec: null, audioCodec: null }}
+    />
+  );
+  expect(screen.queryByText("技术信息")).toBeNull();
+  expect(screen.queryByText("mp4a")).toBeNull();
 });

@@ -33,6 +33,12 @@ i18n.use(initReactI18next).init({
       translation: {
         appName: "AI 图片管理器",
         mediaText: {
+          videoDetail: "视频详情",
+          gifDetail: "GIF 详情",
+          folder: "所在文件夹",
+          copyFolder: "复制文件夹路径",
+          explorerFailed: "无法在资源管理器中显示文件",
+          technical: "技术信息",
           photos: "{{count}} 张照片",
           videos: "{{count}} 个视频",
           gifs: "{{count}} 个 GIF",
@@ -55,6 +61,7 @@ i18n.use(initReactI18next).init({
           moveDescription:
             "将从图库移除{{target}}并移到 Windows 系统回收站，之后仍可从系统回收站恢复。",
           exportTarget: "导出 {{target}}",
+          review: "媒体预览灯箱",
         },
         video: {
           image: "图片",

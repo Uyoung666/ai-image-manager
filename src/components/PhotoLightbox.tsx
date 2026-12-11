@@ -78,6 +78,7 @@ import {
 } from "@/hooks/use-browse-image";
 import { useGifPlayer } from "@/hooks/use-gif-player";
 import { useLightboxImage } from "@/hooks/use-lightbox-image";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { useHorizontalGalleryWindow } from "@/hooks/useHorizontalGalleryWindow";
 import { ipc } from "@/ipc/manager";
@@ -103,7 +104,8 @@ const VIDEO_SEEK_DIRECTIONS: Record<string, -1 | 1 | undefined> = {
 };
 
 import { openLibraryVideo } from "@/actions/shell";
-import { VideoDetails, VideoPlayer } from "./VideoPlayer";
+import { detailLabel, navigationLabel } from "@/utils/media-labels";
+import { VideoPlayer } from "./VideoPlayer";
 
 export interface LightboxPhoto extends LightboxInfoPhoto, LibraryPhotoStatus {
   isFavorite?: boolean | null;
@@ -150,7 +152,7 @@ function isEditableTarget(target: EventTarget | null) {
 function getFocusableElements(root: HTMLElement) {
   return Array.from(
     root.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
     )
   );
 }
@@ -196,6 +198,7 @@ export const PhotoLightbox = memo(function PhotoLightbox({
   const rootRef = useRef<HTMLDivElement>(null);
   const zoomPanelRef = useRef<HTMLDivElement>(null);
   const infoPanelRef = useRef<HTMLElement>(null);
+  const infoButtonRef = useRef<HTMLButtonElement>(null);
   const fullscreenButtonRef = useRef<HTMLButtonElement>(null);
   const fullscreenPendingRef = useRef(false);
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -246,6 +249,7 @@ export const PhotoLightbox = memo(function PhotoLightbox({
   const [fullscreenPanelMode, setFullscreenPanelMode] =
     useState<LightboxPanelMode>("off");
   const visiblePanelMode = isFullscreen ? fullscreenPanelMode : panelMode;
+  const narrowPanel = useMediaQuery("(width < 801px)");
   const infoVisible = visiblePanelMode === "info";
   const thumbnailsVisible =
     visiblePanelMode === "thumbnails" && photos.length > 1;
@@ -742,7 +746,9 @@ export const PhotoLightbox = memo(function PhotoLightbox({
 
   const closeInfoPanel = useCallback(() => {
     if (infoPanelRef.current?.contains(document.activeElement)) {
-      rootRef.current?.focus({ preventScroll: true });
+      (infoButtonRef.current ?? rootRef.current)?.focus({
+        preventScroll: true,
+      });
     }
     changePanelMode("off");
   }, [changePanelMode]);
@@ -1026,10 +1032,10 @@ export const PhotoLightbox = memo(function PhotoLightbox({
   }, [open, revealControls]);
 
   useLayoutEffect(() => {
-    if (isFullscreen && infoVisible) {
+    if (infoVisible && (isFullscreen || narrowPanel)) {
       infoPanelRef.current?.focus({ preventScroll: true });
     }
-  }, [isFullscreen, infoVisible]);
+  }, [isFullscreen, infoVisible, narrowPanel]);
 
   useEffect(() => {
     if (!open) {
@@ -1109,10 +1115,7 @@ export const PhotoLightbox = memo(function PhotoLightbox({
       }
       if (event.key === "Tab") {
         keyboardFocusRef.current = true;
-        const narrowInfo =
-          isFullscreen && window.matchMedia("(width < 801px)").matches
-            ? infoPanelRef.current
-            : null;
+        const narrowInfo = narrowPanel ? infoPanelRef.current : null;
         const root = zoomPanelRef.current ?? narrowInfo ?? rootRef.current;
         if (root) {
           const focusable = getFocusableElements(root);
@@ -1143,7 +1146,11 @@ export const PhotoLightbox = memo(function PhotoLightbox({
         if (event.repeat || fullscreenPendingRef.current) {
           return;
         }
-        if (isVideo && document.fullscreenElement === rootRef.current) {
+        if (
+          isVideo &&
+          !infoVisible &&
+          document.fullscreenElement === rootRef.current
+        ) {
           toggleFullscreen();
         } else if (previewMenu.open) {
           setPreviewMenu((value) => ({ ...value, open: false }));
@@ -1159,6 +1166,12 @@ export const PhotoLightbox = memo(function PhotoLightbox({
         } else {
           requestClose();
         }
+        return;
+      }
+      if (
+        event.key === " " &&
+        infoPanelRef.current?.contains(document.activeElement)
+      ) {
         return;
       }
       if (isVideo) {
@@ -1242,6 +1255,7 @@ export const PhotoLightbox = memo(function PhotoLightbox({
     return () => window.removeEventListener("keydown", keydown, true);
   }, [
     isVideo,
+    narrowPanel,
     closeInfoPanel,
     changePanelMode,
     gifUrl,
@@ -1397,7 +1411,11 @@ export const PhotoLightbox = memo(function PhotoLightbox({
   const content = createPortal(
     // biome-ignore lint/a11y/noNoninteractiveElementInteractions: the modal dialog surface owns global reveal and image context-menu interactions.
     <div
-      aria-label={t("lightboxReview")}
+      aria-label={t(
+        detailLabel(photo) === "photoDetail"
+          ? "lightboxReview"
+          : "mediaText.review"
+      )}
       aria-modal="true"
       className="lightbox-interactive fixed inset-0 z-[1000] flex cursor-default overflow-hidden bg-[#09090b] text-white outline-none"
       onBlur={scheduleControlsHide}
@@ -1648,8 +1666,9 @@ export const PhotoLightbox = memo(function PhotoLightbox({
             )}
             <ControlButton
               active={infoVisible}
-              label={t("photoDetail")}
+              label={t(detailLabel(photo))}
               onClick={toggleInfo}
+              ref={infoButtonRef}
             >
               <Info className="h-4 w-4" />
             </ControlButton>
@@ -1986,7 +2005,7 @@ export const PhotoLightbox = memo(function PhotoLightbox({
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
-                  aria-label={t("previousPhoto")}
+                  aria-label={navigationLabel(t, photo, "previous")}
                   className={`group z-10 flex w-10 items-center justify-center transition-opacity duration-200 motion-reduce:transition-none sm:w-16 ${chromeClass} ${isFullscreen ? "absolute top-1/2 left-0 -translate-y-1/2" : `col-start-1 row-start-2 justify-self-start ${isZoomed ? "self-center" : ""}`}`}
                   data-lightbox-controls
                   onClick={() => navigate(-1)}
@@ -1997,12 +2016,14 @@ export const PhotoLightbox = memo(function PhotoLightbox({
                   </span>
                 </button>
               </TooltipTrigger>
-              <TooltipContent side="right">{t("previousPhoto")}</TooltipContent>
+              <TooltipContent side="right">
+                {navigationLabel(t, photo, "previous")}
+              </TooltipContent>
             </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
-                  aria-label={t("nextPhoto")}
+                  aria-label={navigationLabel(t, photo, "next")}
                   className={`group z-10 flex w-10 items-center justify-center transition-opacity duration-200 motion-reduce:transition-none sm:w-16 ${chromeClass} ${isFullscreen ? "absolute top-1/2 right-0 -translate-y-1/2" : `col-start-1 row-start-2 justify-self-end ${isZoomed ? "self-center" : ""}`}`}
                   data-lightbox-controls
                   onClick={() => navigate(1)}
@@ -2013,7 +2034,9 @@ export const PhotoLightbox = memo(function PhotoLightbox({
                   </span>
                 </button>
               </TooltipTrigger>
-              <TooltipContent side="left">{t("nextPhoto")}</TooltipContent>
+              <TooltipContent side="left">
+                {navigationLabel(t, photo, "next")}
+              </TooltipContent>
             </Tooltip>
           </>
         )}
@@ -2140,32 +2163,23 @@ export const PhotoLightbox = memo(function PhotoLightbox({
 
       {infoVisible && (
         <>
-          {isFullscreen && (
-            <button
-              aria-label={t("close")}
-              className="absolute inset-0 z-30 bg-black/45 min-[801px]:hidden"
-              onClick={closeInfoPanel}
-              tabIndex={-1}
-              type="button"
-            />
-          )}
-          {isVideo ? (
-            <div className="z-40 col-start-2 row-span-full min-h-0 overflow-auto bg-popover p-3">
-              <VideoDetails onClose={closeInfoPanel} photo={photo} />
-            </div>
-          ) : (
-            <LightboxInfoPanel
-              fullscreen={isFullscreen}
-              onClose={closeInfoPanel}
-              onOpenExplorer={(path) => {
-                ipc.client.shell
-                  .openInExplorer({ path })
-                  .catch(() => undefined);
-              }}
-              photo={photo}
-              ref={infoPanelRef}
-            />
-          )}
+          <button
+            aria-label={t("close")}
+            className="absolute inset-0 z-30 bg-black/45 min-[801px]:hidden"
+            onClick={closeInfoPanel}
+            onMouseDown={(event) => event.preventDefault()}
+            tabIndex={-1}
+            type="button"
+          />
+          <LightboxInfoPanel
+            fullscreen={isFullscreen}
+            onClose={closeInfoPanel}
+            onOpenExplorer={(path) => {
+              ipc.client.shell.openInExplorer({ path }).catch(() => undefined);
+            }}
+            photo={photo}
+            ref={infoPanelRef}
+          />
         </>
       )}
 

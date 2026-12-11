@@ -1,5 +1,11 @@
 {
   "mediaText": {
+    "videoDetail": "Video details",
+    "gifDetail": "GIF details",
+    "folder": "Folder",
+    "copyFolder": "Copy folder path",
+    "explorerFailed": "Could not show the file in Explorer",
+    "technical": "Technical details",
     "photos": "{{count}} photos",
     "videos": "{{count}} videos",
     "gifs": "{{count}} GIFs",
@@ -20,7 +26,8 @@
     "restored": "Restored {{target}}",
     "moved": "Moved {{target}} to the system trash",
     "moveDescription": "Remove {{target}} from the library and move to the Windows Recycle Bin? You can restore these files from there.",
-    "exportTarget": "Export {{target}}"
+    "exportTarget": "Export {{target}}",
+    "review": "Media viewer"
   },
   "video": {
     "image": "Images",

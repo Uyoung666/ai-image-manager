@@ -1,5 +1,11 @@
 {
   "mediaText": {
+    "videoDetail": "動画の詳細",
+    "gifDetail": "GIF の詳細",
+    "folder": "保存先フォルダー",
+    "copyFolder": "フォルダーのパスをコピー",
+    "explorerFailed": "エクスプローラーでファイルを表示できませんでした",
+    "technical": "技術情報",
     "photos": "写真 {{count}} 枚",
     "videos": "動画 {{count}} 本",
     "gifs": "GIF {{count}} 件",
@@ -20,7 +26,8 @@
     "restored": "{{target}}を復元しました",
     "moved": "{{target}}をシステムのごみ箱に移動しました",
     "moveDescription": "{{target}}をライブラリから削除して Windows のごみ箱に移動します。ごみ箱から復元できます。",
-    "exportTarget": "{{target}}をエクスポート"
+    "exportTarget": "{{target}}をエクスポート",
+    "review": "メディアビューアー"
   },
   "video": {
     "image": "画像",

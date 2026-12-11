@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import { PhotoDetailPanel } from "@/components/PhotoDetailPanel";
 import { SequenceDetailPanel } from "@/components/SequenceDetailPanel";
 
+import { detailLabel } from "@/utils/media-labels";
+
 interface HomeDetailPanelProps {
   compactDetailOverlay: boolean;
   detailOverlayRef: Ref<HTMLElement>;
@@ -31,7 +33,7 @@ export function HomeDetailPanel({
         type="button"
       />
       <aside
-        aria-label={t("photoDetail")}
+        aria-label={t(detailLabel(photo.photo ?? {}))}
         className="home-detail-panel-container relative shrink-0 overflow-hidden"
         data-overlay-kind={compactDetailOverlay ? "inspector" : undefined}
         data-surface="inspector-shell"
@@ -39,7 +41,7 @@ export function HomeDetailPanel({
         role={compactDetailOverlay ? "dialog" : "complementary"}
         style={{ width: detailPanelWidth }}
       >
-        <h2 className="sr-only">{t("photoDetail")}</h2>
+        <h2 className="sr-only">{t(detailLabel(photo.photo ?? {}))}</h2>
         {/* 照片详情层 — 始终挂载，序列激活时交叉淡出 */}
         <div
           className="absolute inset-0"

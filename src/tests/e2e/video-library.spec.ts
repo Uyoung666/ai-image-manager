@@ -209,6 +209,17 @@ test("rescans an existing folder and plays video inside the unchanged mixed gall
     await expect(confirmation).toHaveCount(0);
     await clip.click();
     await expect(clip).toHaveAttribute("aria-selected", "true");
+    const inspector = page.locator(".home-detail-panel-container");
+    await expect(inspector).toHaveAccessibleName("视频详情");
+    await expectLoadedCover(inspector.locator("[data-video-details] img"));
+    for (const size of WINDOW_SIZES) {
+      await resizeWindow(app, size);
+      await expectInsideWindow(inspector);
+      await expectInsideWindow(page.locator("main"));
+      await expect(inspector).toHaveRole(
+        size.width <= 1120 ? "dialog" : "complementary"
+      );
+    }
     const selection = page.locator('[data-selection-visible="true"]');
     const exportButton = selection.getByRole("button", {
       name: "导出",
@@ -341,6 +352,28 @@ test("rescans an existing folder and plays video inside the unchanged mixed gall
       await resizeWindow(app, size);
       await expectInsideWindow(player);
       await expectInsideWindow(strip);
+      await page.keyboard.press("i");
+      const details = page
+        .locator('aside[aria-label="视频详情"]')
+        .filter({
+          has: page.locator("[data-video-details]"),
+        })
+        .last();
+      await expectInsideWindow(details);
+      await expect(details).toContainText("00:02");
+      await expect(details.locator("details")).not.toHaveAttribute("open");
+      await details.locator("summary").click();
+      await expect(details.getByText("视频编码")).toBeVisible();
+      expect(
+        await details.evaluate((node) => node.clientWidth)
+      ).toBeLessThanOrEqual(340);
+      await page.keyboard.press("Escape");
+      await expect(player).toBeVisible();
+      expect(
+        await player.evaluate((node: HTMLVideoElement) => node.currentTime)
+      ).toBeCloseTo(1.25);
+      await page.getByRole("button", { name: THUMBNAILS_LABEL }).click();
+      await expect(strip).toBeVisible();
     }
     await page.keyboard.press("Escape");
     await expect(strip).toHaveCount(0);
