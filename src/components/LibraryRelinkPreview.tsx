@@ -61,9 +61,26 @@ export function LibraryRelinkPreview({
       className="flex max-h-[max(12rem,calc(100dvh-12rem))] min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card text-card-foreground text-xs"
       data-surface="card"
     >
+      {/* biome-ignore lint/a11y/noNoninteractiveElementInteractions: The focused scrolling region handles Home and End without intercepting its controls. */}
       <section
         aria-label={t("libraryReliability.relinkDescription")}
         className="min-h-0 min-w-0 space-y-3 overflow-y-auto overscroll-contain p-3 focus-visible:outline focus-visible:outline-ring focus-visible:outline-offset-[-2px] min-[480px]:p-4"
+        onKeyDown={(event) => {
+          if (
+            event.target !== event.currentTarget ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey
+          ) {
+            return;
+          }
+          if (event.key === "Home" || event.key === "End") {
+            event.preventDefault();
+            event.currentTarget.scrollTop =
+              event.key === "Home" ? 0 : event.currentTarget.scrollHeight;
+          }
+        }}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: The scrollable preview must be reachable from the keyboard.
         tabIndex={0}
       >
