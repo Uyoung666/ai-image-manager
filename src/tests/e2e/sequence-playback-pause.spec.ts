@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { type ElectronApplication, expect, type Page } from "@playwright/test";
 import sharp from "sharp";
+import { waitForHomeWindow } from "./helpers/home-window";
 import { createTestRuntime, launchTestApp, test } from "./helpers/test-runtime";
 
 const electronPath = createRequire(import.meta.url)("electron") as string;
@@ -24,7 +25,13 @@ let originals: string;
 let env: Record<string, string>;
 async function launch() {
   app = await launchTestApp(root, {
-    args: ["-r", path.join(root, "isolation.cjs"), "--e2e", path.resolve(".")],
+    args: [
+      "-r",
+      path.join(root, "isolation.cjs"),
+      "--e2e",
+      "--lang=en-US",
+      path.resolve("."),
+    ],
     env,
   });
   app
@@ -32,13 +39,11 @@ async function launch() {
     .stderr?.on("data", (data) =>
       fs.appendFileSync(path.join(root, "electron.log"), data)
     );
-  page = await app.firstWindow();
+  // Each playback case reloads with its own window size after startup.
+  page = await waitForHomeWindow(app);
   await page.addInitScript(() => {
-    localStorage.setItem("lang", "en");
     localStorage.setItem("ui.reduceMotion", "false");
   });
-  await page.reload();
-  await page.waitForFunction(() => Boolean(window.__e2eNavigate));
 }
 
 test.describe.configure({ mode: "serial" });

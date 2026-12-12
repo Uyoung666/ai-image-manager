@@ -9,6 +9,7 @@ import {
   type Page,
 } from "@playwright/test";
 import sharp from "sharp";
+import { waitForHomeWindow } from "./helpers/home-window";
 import { createTestRuntime, launchTestApp, test } from "./helpers/test-runtime";
 
 const electronPath = createRequire(import.meta.url)("electron") as string;
@@ -54,7 +55,13 @@ declare global {
 
 async function launch() {
   app = await launchTestApp(root, {
-    args: ["-r", path.join(root, "isolation.cjs"), "--e2e", path.resolve(".")],
+    args: [
+      "-r",
+      path.join(root, "isolation.cjs"),
+      "--e2e",
+      "--lang=en-US",
+      path.resolve("."),
+    ],
     env,
   });
   app
@@ -62,15 +69,13 @@ async function launch() {
     .stderr?.on("data", (data) =>
       fs.appendFileSync(path.join(root, "electron.log"), data)
     );
-  page = await app.firstWindow();
+  // Wait for the real renderer before seeding the database or reloading.
+  page = await waitForHomeWindow(app);
   await page.addInitScript(() => {
-    localStorage.setItem("lang", "en");
     localStorage.setItem("ui.reduceMotion", "true");
     localStorage.setItem("sidebar_collapsed", "true");
     localStorage.setItem("grid_column_width", "180");
   });
-  await page.reload();
-  await page.waitForFunction(() => Boolean(window.__e2eNavigate));
 }
 
 test.describe.configure({ mode: "default" });
@@ -176,6 +181,7 @@ test.beforeEach(async () => {
   });
   await page.reload();
   await page.waitForFunction(() => Boolean(window.__e2eNavigate));
+  await expect(page.locator("input.home-search-input")).toBeVisible();
 });
 
 async function openGallery(route: string, size = { width: 1280, height: 800 }) {
@@ -339,12 +345,15 @@ async function clickVisibleButton(button: Locator) {
   const point = { x: 0, y: 0 };
   await expect
     .poll(async () => {
-      const result = await button.evaluate((element) => {
+      const result = await button.evaluate(async (element) => {
         const bounds = element.getBoundingClientRect();
         const candidate = {
           x: (bounds.left + bounds.right) / 2,
           y: (bounds.top + bounds.bottom) / 2,
         };
+        // A closing panel can shift the button out from under the pointer
+        // between measurement and mouse-down. Recheck the same hit point.
+        await new Promise(requestAnimationFrame);
         return element.contains(
           document.elementFromPoint(candidate.x, candidate.y)
         )
