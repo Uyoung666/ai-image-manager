@@ -49,17 +49,25 @@ async function expectStableProgressBounds(progress: Locator) {
 async function hoverDiscoveryGif(card: Locator) {
   await expect(card.getByText("GIF", { exact: true })).toBeInViewport();
   const image = card.locator('img[src*="/image?"]');
-  await card.hover();
+  // A scroll or layout change can cancel the pending preview while :hover
+  // stays true. Only real movement starts it again. Alternate two interior
+  // points, giving the 300 ms hover delay time to finish between moves.
+  let x = 32;
   await expect
-    .poll(async () => {
-      // A native pointer event after resizing can take the mouse off the card.
-      // Never restart the hover timer while the pointer is still on it.
-      if (!(await card.evaluate((element) => element.matches(":hover")))) {
-        await card.hover();
+    .poll(
+      async () => {
+        if (
+          (await image.count()) === 1 &&
+          (await card.evaluate((element) => element.matches(":hover")))
+        ) {
+          return true;
+        }
+        await card.hover({ position: { x, y: 40 } });
+        x = x === 32 ? 48 : 32;
         return false;
-      }
-      return (await image.count()) === 1;
-    })
+      },
+      { intervals: [400] }
+    )
     .toBe(true);
   await expect(image).not.toHaveClass(LOADING_PREVIEW);
   return image;

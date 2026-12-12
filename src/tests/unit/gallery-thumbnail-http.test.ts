@@ -520,6 +520,9 @@ describe("ID thumbnail HTTP lifecycle", () => {
         .jpeg()
         .toFile(file);
     await writeSource("#2179ac");
+    // Both JPEGs can have identical sizes and land in one filesystem clock tick.
+    // Make the first revision unambiguous before generating its real preview.
+    await fs.promises.utimes(file, new Date(0), new Date(0));
     drizzle(sqlite)
       .insert(photos)
       .values({
@@ -538,6 +541,7 @@ describe("ID thumbnail HTTP lifecycle", () => {
     expect(first.headers.etag).toContain(path.basename(preview.thumbnailPath));
     expect((await request(5, identity, first.headers.etag)).status).toBe(304);
     await writeSource("#b68229");
+    expect(thumbnailSourceIdentity(fs.statSync(file))).not.toBe(identity);
     await deletePhotoThumbnails(file);
     const rebuilt = await generateThumbnail(file, "md");
     expect(rebuilt.thumbnailPath).not.toBe(preview.thumbnailPath);
