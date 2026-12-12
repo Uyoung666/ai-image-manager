@@ -228,6 +228,7 @@ let activeFailureExclusions: Set<number> | undefined;
 interface EmbedOptions {
   excludePhotoIds?: ReadonlySet<number>;
   onCompleted?: (retryAt?: number) => void;
+  onSourceChanged?: (id: number, fileRevision: number) => void;
 }
 
 /** A retry requested during inference supersedes that run's failure outcome. */
@@ -572,6 +573,7 @@ async function runEmbedding(
             stat.ctimeMs !== version.sourceCtimeMs
           ) {
             superseded = true;
+            options?.onSourceChanged?.(version.id, version.fileRevision);
             continue;
           }
         }
@@ -645,6 +647,8 @@ async function runEmbedding(
         const version = versions.get(record.photo_id);
         if (version && (await photoWorkFileUnchanged(version))) {
           unchanged.add(record.photo_id);
+        } else if (version) {
+          options?.onSourceChanged?.(version.id, version.fileRevision);
         }
       }
       if (db !== getDatabase()) {
@@ -985,15 +989,6 @@ async function runEmbedding(
       };
     }
 
-    const failureSummary = summarizeEmbeddingFailures(photoFailures.values());
-    if (failureSummary.failed > 0) {
-      finalProgress.failureSummary = failureSummary;
-      const message = `AI indexing: ${failureSummary.failed}/${total} failed; image decoding: ${failureSummary.decodeFailed}, model: ${failureSummary.modelFailed}, inference: ${failureSummary.inferenceFailed}`;
-      finalProgress.error = message;
-      if (processed === 0) {
-        diagnosticError = new Error(message);
-      }
-    }
     const tagStarted = performance.now();
     const autoTagIds = drainPendingAutoTagPhotoIds();
     let tagError: string | undefined;
@@ -1079,6 +1074,8 @@ async function runEmbedding(
           confirmedFailures.push(row);
         } else {
           superseded = true;
+          photoFailures.delete(row.id);
+          options?.onSourceChanged?.(row.id, row.fileRevision);
         }
       }
     }
@@ -1092,6 +1089,16 @@ async function runEmbedding(
     );
     if (processed || superseded || confirmedFailures.length) {
       options?.onCompleted?.(retry.retryAt);
+    }
+    // Report only failures that still apply after checking the source files.
+    const failureSummary = summarizeEmbeddingFailures(photoFailures.values());
+    if (failureSummary.failed > 0) {
+      finalProgress.failureSummary = failureSummary;
+      const message = `AI indexing: ${failureSummary.failed}/${total} failed; image decoding: ${failureSummary.decodeFailed}, model: ${failureSummary.modelFailed}, inference: ${failureSummary.inferenceFailed}`;
+      finalProgress.error = message;
+      if (processed === 0) {
+        diagnosticError = new Error(message);
+      }
     }
     if (
       superseded &&

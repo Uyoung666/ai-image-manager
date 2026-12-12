@@ -224,6 +224,55 @@ it("schedules a newly recorded failure deadline without another source event", a
   expect(fixture.embed).toHaveBeenCalledTimes(2);
 });
 
+it("waits for the watcher instead of immediately repeating a stale file read", async () => {
+  fixture.rows = [{ id: 1, fileRevision: 0 }];
+  fixture.embed.mockImplementationOnce((_, options) => {
+    options.onSourceChanged(1, 0);
+    options.onCompleted();
+    return Promise.resolve(0);
+  });
+  scheduler.startAutoIndexScheduler(() => false);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(fixture.embed).toHaveBeenCalledOnce();
+  expect(scheduler.getAutoIndexStatus().state).toBe("idle");
+  scheduler.requestAutoIndex("watcher");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(fixture.embed).toHaveBeenCalledTimes(2);
+  expect(fixture.rows).toHaveLength(0);
+});
+
+it("continues other work without selecting the same stale version", async () => {
+  fixture.rows = [{ id: 1, fileRevision: 0 }];
+  fixture.embed.mockImplementationOnce((_, options) => {
+    options.onSourceChanged(1, 0);
+    fixture.rows.push({ id: 2, fileRevision: 0 });
+    options.onCompleted();
+    return Promise.resolve(0);
+  });
+  scheduler.startAutoIndexScheduler(() => false);
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(fixture.embed).toHaveBeenCalledTimes(2);
+  expect(fixture.rows).toEqual([{ id: 1, fileRevision: 0 }]);
+  fixture.rows[0].fileRevision = 1;
+  scheduler.requestAutoIndex("moved-photo");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(fixture.rows).toHaveLength(0);
+});
+
+it("does not lose a watcher event that arrives before the stale worker responds", async () => {
+  fixture.rows = [{ id: 1, fileRevision: 0 }];
+  fixture.embed.mockImplementationOnce((_, options) => {
+    scheduler.requestAutoIndex("watcher");
+    options.onSourceChanged(1, 0);
+    options.onCompleted();
+    return Promise.resolve(0);
+  });
+  scheduler.startAutoIndexScheduler(() => false);
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(fixture.embed).toHaveBeenCalledTimes(2);
+  expect(fixture.rows).toHaveLength(0);
+});
+
 it("retries a previously failed photo after moving without a content change", async () => {
   fixture.rows = [
     { id: 1, fileRevision: 0, retryFileRevision: 0, attempts: 4 },

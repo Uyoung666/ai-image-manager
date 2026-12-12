@@ -25,6 +25,8 @@ const STOP_KEY = "ai.autoIndexStopped";
 let stopped = true;
 let held = false;
 let pending = false;
+// Shared only by follow-up batches of the same indexing request.
+let deferredSources = new Map<number, number>();
 let firstRequest = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let active: Promise<void> | undefined;
@@ -79,6 +81,7 @@ export function requestAutoIndex(source: string): void {
     return;
   }
   pending = true;
+  deferredSources = new Map();
   firstRequest ||= Date.now();
   log.info({ source }, "AI index requested");
   if (held || active || metadataWork || fatal) {
@@ -140,7 +143,7 @@ async function drain(): Promise<void> {
   pending = false;
   firstRequest = 0;
   const db = getDatabase();
-  const plan = planEmbeddingRetries(db, Date.now());
+  const plan = planEmbeddingRetries(db, Date.now(), deferredSources);
   failedPhotos = plan.failedPhotoCount;
   if (plan.hasWork) {
     publish("running");
@@ -186,6 +189,9 @@ async function runAutomatic(
   try {
     if (plan.hasWork) {
       let completed = false;
+      // A watcher request during inference starts a fresh set. Late results
+      // must not suppress the new request, even if the file version is unchanged.
+      const sources = deferredSources;
       await embedAllPhotos(
         (progress) => {
           for (const win of BrowserWindow.getAllWindows()) {
@@ -194,6 +200,7 @@ async function runAutomatic(
         },
         {
           excludePhotoIds: plan.excludePhotoIds,
+          onSourceChanged: (id, revision) => sources.set(id, revision),
           onCompleted: (retryAt) => {
             completed = true;
             embeddingRetryAt = Math.min(
@@ -213,7 +220,7 @@ async function runAutomatic(
         fatal = true;
         return;
       }
-      const remaining = planEmbeddingRetries(db, Date.now());
+      const remaining = planEmbeddingRetries(db, Date.now(), deferredSources);
       failedPhotos = remaining.failedPhotoCount;
       if (completed && remaining.hasWork) {
         pending = true;
@@ -298,6 +305,7 @@ export function blockAutoIndexAfterWorkerFailure(error: unknown): void {
 
 export async function stopAutoIndexScheduler(): Promise<void> {
   stopped = true;
+  deferredSources = new Map();
   automaticController?.abort();
   pending = false;
   firstRequest = 0;

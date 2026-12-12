@@ -19,6 +19,7 @@ import {
   setPhotoTable,
 } from "@/services/ai/state";
 import { batchSuggestTags } from "@/services/ai/tag-suggester";
+import { recordAiFailure } from "@/services/ai-failure-diagnostics";
 import type { embedWithPool } from "@/services/embed-worker-pool";
 import { TestRuntime } from "@/tests/helpers/test-runtime";
 
@@ -171,6 +172,41 @@ const inferenceFailure = {
   error: "inference",
   errorCode: "IMAGE_INFERENCE_FAILED",
 };
+
+it("defers a moved source without reporting its old path as a corrupt image", async () => {
+  const source = path.join(runtime.root, "1.jpg");
+  await fs.rename(source, path.join(runtime.root, "moved.jpg"));
+  reportBatch([decodeFailure]);
+  const onSourceChanged = vi.fn();
+  const onCompleted = vi.fn();
+  await embedAllPhotos(undefined, {
+    excludePhotoIds: new Set([2, 3, 4]),
+    onSourceChanged,
+    onCompleted,
+  });
+  expect(onSourceChanged).toHaveBeenCalledExactlyOnceWith(1, 0);
+  expect(onCompleted).toHaveBeenCalledOnce();
+  expect(photo(1)).toMatchObject(resetEmbeddingRefreshRetry);
+  expect(currentProgress.phase).toBe("idle");
+  expect(currentProgress.failureSummary).toBeUndefined();
+  expect(recordAiFailure).not.toHaveBeenCalled();
+});
+
+it("still reports and backs off a genuine failure alongside a moved source", async () => {
+  await fs.rename(
+    path.join(runtime.root, "1.jpg"),
+    path.join(runtime.root, "moved.jpg")
+  );
+  reportBatch([decodeFailure, inferenceFailure]);
+  await embedAllPhotos(undefined, { excludePhotoIds: new Set([3, 4]) });
+  expect(photo(1)).toMatchObject(resetEmbeddingRefreshRetry);
+  expect(photo(2)?.embeddingRefreshAttempts).toBe(1);
+  expect(currentProgress.failureSummary).toMatchObject({
+    failed: 1,
+    inferenceFailed: 1,
+  });
+  expect(recordAiFailure).toHaveBeenCalledOnce();
+});
 
 it("records typed photo failures without spending the budget on pool or model errors", async () => {
   vi.spyOn(Date, "now").mockReturnValue(10_000);

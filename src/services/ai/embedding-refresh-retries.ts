@@ -64,7 +64,11 @@ function attemptsForCurrentFile(
   return row.retryFileRevision === row.fileRevision ? row.attempts : 0;
 }
 
-export function planEmbeddingRetries(db: RefreshDatabase, now: number) {
+export function planEmbeddingRetries(
+  db: RefreshDatabase,
+  now: number,
+  deferredSources?: ReadonlyMap<number, number>
+) {
   const rows = db
     .select({
       id: photos.id,
@@ -79,11 +83,16 @@ export function planEmbeddingRetries(db: RefreshDatabase, now: number) {
   let retryAt = Number.POSITIVE_INFINITY;
   for (const row of rows) {
     const attempts = attemptsForCurrentFile(row);
+    // A move can reach the filesystem before the catalogue watcher.
+    const deferredRevision = deferredSources?.get(row.id);
     if (attempts >= EMBEDDING_MAX_ATTEMPTS) {
       failedPhotoCount++;
     } else if (attempts > 0 && row.retryAt > now) {
       retryAt = Math.min(retryAt, row.retryAt);
-    } else {
+    } else if (
+      deferredRevision === undefined ||
+      deferredRevision !== row.fileRevision
+    ) {
       continue;
     }
     excludePhotoIds.add(row.id);

@@ -46,6 +46,65 @@ async function expectStableProgressBounds(progress: Locator) {
   }
 }
 
+async function hoverDiscoveryGif(card: Locator) {
+  await expect(card.getByText("GIF", { exact: true })).toBeInViewport();
+  const image = card.locator('img[src*="/image?"]');
+  await card.hover();
+  await expect
+    .poll(async () => {
+      // A native pointer event after resizing can take the mouse off the card.
+      // Never restart the hover timer while the pointer is still on it.
+      if (!(await card.evaluate((element) => element.matches(":hover")))) {
+        await card.hover();
+        return false;
+      }
+      return (await image.count()) === 1;
+    })
+    .toBe(true);
+  await expect(image).not.toHaveClass(LOADING_PREVIEW);
+  return image;
+}
+
+async function expectAnimatedCover(app: ElectronApplication, image: Locator) {
+  // Locator screenshots can move the pointer off a hovered Electron surface.
+  // Sample the actual window above the caption without scrolling the card.
+  const point = await image.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return {
+      x: Math.floor(box.left + box.width / 2),
+      y: Math.floor(box.top + box.height / 3),
+    };
+  });
+  const colors = new Set<number>();
+  await expect
+    .poll(
+      async () => {
+        const png = await app.evaluate(async ({ BrowserWindow }, origin) => {
+          const frame = await BrowserWindow.getAllWindows()[0].capturePage({
+            ...origin,
+            width: 2,
+            height: 2,
+          });
+          return frame.toPNG().toString("base64");
+        }, point);
+        const [red, , blue] = await sharp(Buffer.from(png, "base64"))
+          .removeAlpha()
+          .raw()
+          .toBuffer();
+        if (red > 200 && blue < 30) {
+          colors.add(0);
+        }
+        if (blue > 200 && red < 30) {
+          colors.add(2);
+        }
+        return colors.size;
+      },
+      { intervals: [100] }
+    )
+    .toBe(2);
+  await expect(image).toBeVisible();
+}
+
 async function expectSearchGifPreview(app: ElectronApplication, page: Page) {
   const input = page.locator(".home-search-input");
   const panel = page.locator('[data-overlay-kind="search-suggestions"]');
@@ -64,12 +123,15 @@ async function expectSearchGifPreview(app: ElectronApplication, page: Page) {
       window?.setContentSize(bounds.width, bounds.height);
       window?.webContents.setZoomFactor("zoom" in bounds ? bounds.zoom : 1);
     }, size);
-    await expect(first.getByText("GIF", { exact: true })).toBeInViewport();
+    const zoom = "zoom" in size ? size.zoom : 1;
+    await page.waitForFunction(
+      ([width, height]) => innerWidth === width && innerHeight === height,
+      [size.width / zoom, size.height / zoom]
+    );
     await expect(preview).toHaveCount(0);
     await input.hover();
-    await first.hover();
+    const activeImage = await hoverDiscoveryGif(first);
     await expect(preview).toHaveCount(1);
-    await expect(preview).not.toHaveClass(LOADING_PREVIEW);
     await expect(
       first.getByText(DISCOVERY_TAGS[0], { exact: true })
     ).toBeInViewport();
@@ -96,41 +158,15 @@ async function expectSearchGifPreview(app: ElectronApplication, page: Page) {
       .toBe(true);
 
     if (size.width === 1280) {
-      const colors = new Set<number>();
-      await expect
-        .poll(
-          async () => {
-            const screenshot = await preview.screenshot({
-              animations: "allow",
-            });
-            const { data, info } = await sharp(screenshot)
-              .removeAlpha()
-              .raw()
-              .toBuffer({ resolveWithObject: true });
-            const offset =
-              (Math.floor(info.height / 3) * info.width +
-                Math.floor(info.width / 2)) *
-              info.channels;
-            if (data[offset] > 200 && data[offset + 2] < 30) {
-              colors.add(0);
-            }
-            if (data[offset + 2] > 200 && data[offset] < 30) {
-              colors.add(2);
-            }
-            return colors.size;
-          },
-          { intervals: [100] }
-        )
-        .toBe(2);
-      await second.hover();
-      await expect(second.locator('img[src*="/image?"]')).toHaveCount(1);
+      await expectAnimatedCover(app, activeImage);
+      await hoverDiscoveryGif(second);
       await expect(preview).toHaveCount(1);
     }
     await input.hover();
     await expect(preview).toHaveCount(0);
   }
 
-  await first.hover();
+  await hoverDiscoveryGif(first);
   await expect(preview).toHaveCount(1);
   await page.keyboard.press("ArrowDown");
   await expect(preview).toHaveCount(0);
@@ -281,6 +317,14 @@ test("GIF search, gallery and lightbox previews fit the window size matrix", asy
           "INSERT INTO photo_tags (photo_id, tag_id) VALUES (?, ?)"
         ).run(ids[index], tag.lastInsertRowid);
       }
+      // A worker can still be reading the old folder when it moves. Both
+      // animations must become searchable at their current content revisions.
+      const indexed = db.prepare(
+        "SELECT count(*) AS count FROM photos WHERE deleted_at IS NULL AND is_ai_processed=1 AND embedding_revision=content_revision AND animation_index_version>=1"
+      );
+      await expect
+        .poll(() => indexed.get()?.count, { timeout: 60_000 })
+        .toBe(2);
     } finally {
       db.close();
     }
