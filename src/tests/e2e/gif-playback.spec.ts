@@ -294,7 +294,19 @@ test("GIF search, gallery and lightbox previews fit the window size matrix", asy
       cards.nth(0).locator('img[aria-hidden="true"][src*="/image?"]')
     ).toHaveCount(0);
     await expect(hoverImage).toHaveCount(1);
+    // In compact mode the inspector intentionally blocks the gallery.
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0].setContentSize(900, 600);
+    });
+    await page.waitForFunction(() => innerWidth === 900);
     await cards.nth(0).click();
+    await expect(cards.nth(0)).toHaveAttribute("aria-selected", "true");
+    const backdrop = page.locator(".photo-detail-panel-backdrop");
+    await expect(backdrop).toBeVisible();
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0].setContentSize(1280, 800);
+    });
+    await expect(backdrop).toBeHidden();
     await expect(cards.nth(0)).toHaveAttribute("aria-selected", "true");
     const selectedPreview = cards
       .nth(0)

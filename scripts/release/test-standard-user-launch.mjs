@@ -26,15 +26,12 @@ process.on("unhandledRejection", error => { log(String(error)); app.exit(1); });
 app.setPath("userData", ${JSON.stringify(path.join(directory, "profile"))});
 app.whenReady().then(async () => {
   log("app ready");
-  require("node:child_process").execFileSync(
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
-      ${JSON.stringify(path.join(import.meta.dirname, "start-standard-user.ps1"))}],
-    {
-      env: { ...process.env, AIM_STANDARD_VERIFY_PID: String(process.pid) },
-      windowsHide: true,
-    }
-  );
+  const { verifyStandardProcess } = await import(${JSON.stringify(new URL("./update-product-gate.mjs", import.meta.url).href)});
+  const verified = await verifyStandardProcess(process.pid);
+  if (verified.path.toLowerCase() !== process.execPath.toLowerCase() ||
+      typeof verified.createdAt !== "string" || BigInt(verified.createdAt) <= 0n) {
+    throw new Error("Verified identity does not match the running Electron process");
+  }
   log("own token access passed");
   const window = new BrowserWindow({
     show: false,

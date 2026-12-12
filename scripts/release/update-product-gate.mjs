@@ -33,6 +33,7 @@ const CHECK_OR_RETRY_BUTTON =
 const INSTALL_BUTTON = /^(安装并重启|Install and restart)$/;
 const CLOSE_BUTTON = /^(关闭|Close)$/;
 const AUTO_UPDATE_CHECKBOX = /^(自动更新|Automatic updates)$/;
+const PROCESS_TICKS = /^[1-9]\d*$/;
 
 const execute = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -52,7 +53,7 @@ export function installedTargetPath(executable, version) {
   return path.join(root, `app-${version}`, path.basename(executable));
 }
 
-async function readBrowserProcess(browser) {
+async function verifyBrowserProcess(browser) {
   const session = await browser.newBrowserCDPSession();
   try {
     const { processInfo } = await session.send("SystemInfo.getProcessInfo");
@@ -60,18 +61,7 @@ async function readBrowserProcess(browser) {
     if (!Number.isSafeInteger(pid) || pid <= 0) {
       throw new Error("Browser PID is missing");
     }
-    const script = `$ErrorActionPreference='Stop'; $p=[Diagnostics.Process]::GetProcessById(${pid}); try { @{pid=$p.Id;createdAt=$p.StartTime.ToUniversalTime().Ticks.ToString();path=$p.MainModule.FileName}|ConvertTo-Json -Compress } finally {$p.Dispose()}`;
-    const { stdout } = await execute(
-      "powershell.exe",
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-EncodedCommand",
-        Buffer.from(script, "utf16le").toString("base64"),
-      ],
-      { windowsHide: true, timeout: 5000 }
-    );
-    return JSON.parse(stdout.trim());
+    return await verifyStandardProcess(pid);
   } finally {
     await session.detach();
   }
@@ -277,12 +267,32 @@ const standardUserArgs = [
   standardUserScript,
 ];
 
-async function verifyStandardProcess(processInfo) {
-  await execute("powershell.exe", standardUserArgs, {
-    env: { ...process.env, AIM_STANDARD_VERIFY_PID: String(processInfo.pid) },
+export async function verifyStandardProcess(pid) {
+  const timeout = 30_000;
+  const { stdout } = await execute("powershell.exe", standardUserArgs, {
+    env: { ...process.env, AIM_STANDARD_VERIFY_PID: String(pid) },
     windowsHide: true,
-    timeout: 15_000,
+    timeout,
+  }).catch((error) => {
+    const reason = error.killed
+      ? `terminated (timeout ${timeout}ms, signal ${error.signal})`
+      : `exit ${error.code}`;
+    throw new Error(
+      `Standard-user verification for PID ${pid} failed: ${reason}: ${error.stderr?.trim() || error.message}`,
+      { cause: error }
+    );
   });
+  const identity = JSON.parse(stdout);
+  if (
+    identity.pid !== pid ||
+    typeof identity.path !== "string" ||
+    !path.isAbsolute(identity.path) ||
+    typeof identity.createdAt !== "string" ||
+    !PROCESS_TICKS.test(identity.createdAt)
+  ) {
+    throw new Error(`Invalid verified process identity for PID ${pid}`);
+  }
+  return identity;
 }
 
 async function waitFor(callback, label, timeout = 180_000, signal = null) {
@@ -646,7 +656,8 @@ async function runUpgrade(
     } finally {
       launch.abort();
     }
-    await verifyStandardProcess(await readBrowserProcess(browser));
+    stage = "verify source process";
+    await verifyBrowserProcess(browser);
     stage = "startup renderer";
     page = await waitForProductPage(browser);
     // Complete the real onboarding, if this isolated profile has never done so.
@@ -732,8 +743,7 @@ async function runUpgrade(
     stage = "automatic restart renderer";
     browser = await connect();
     page = await waitForProductPage(browser);
-    targetProcess = await readBrowserProcess(browser);
-    await verifyStandardProcess(targetProcess);
+    targetProcess = await verifyBrowserProcess(browser);
     if (
       path.resolve(targetProcess.path).toLowerCase() !==
       path.resolve(target).toLowerCase()
@@ -772,8 +782,7 @@ async function runUpgrade(
     );
     browser = await connect();
     page = await waitForProductPage(browser);
-    const secondProcess = await readBrowserProcess(browser);
-    await verifyStandardProcess(secondProcess);
+    const secondProcess = await verifyBrowserProcess(browser);
     if (
       secondProcess.pid === targetProcess.pid ||
       path.resolve(secondProcess.path).toLowerCase() !==

@@ -3,7 +3,12 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { type ElectronApplication, expect, type Page } from "@playwright/test";
+import {
+  type ElectronApplication,
+  expect,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import electronPath from "electron";
 import sharp from "sharp";
 import { waitForHomeWindow } from "./helpers/home-window";
@@ -25,6 +30,39 @@ const REMOVE_MISSING = "Remove missing record";
 const CACHE_CLEARED = /^Cleared [1-9]\d* cached files and freed /;
 const REVIEW_NOT_READY = /photos are not ready/;
 const MATCHED_GIFS = "查看已匹配的 9 张照片";
+
+async function expectCardInView(card: Locator) {
+  await card.evaluate((element) =>
+    element.scrollIntoView({ block: "center", behavior: "instant" })
+  );
+  // Scroll offsets can round to whole pixels even for fractional card bounds.
+  // Measure clipping by ancestors as well as the viewport, on every edge.
+  await expect
+    .poll(() =>
+      card.evaluate(
+        (element) =>
+          new Promise<number>((resolve) => {
+            const observer = new IntersectionObserver(([entry]) => {
+              observer.disconnect();
+              const { boundingClientRect: box, intersectionRect: visible } =
+                entry;
+              resolve(
+                entry.isIntersecting
+                  ? Math.max(
+                      visible.top - box.top,
+                      visible.left - box.left,
+                      box.right - visible.right,
+                      box.bottom - visible.bottom
+                    )
+                  : Number.POSITIVE_INFINITY
+              );
+            });
+            observer.observe(element);
+          })
+      )
+    )
+    .toBeLessThan(1);
+}
 
 test("keeps relink actions on the card in both preview states", async () => {
   test.setTimeout(90_000);
@@ -145,7 +183,7 @@ test("keeps relink actions on the card in both preview states", async () => {
         await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, {
           timeout: 15_000,
         });
-        await expect(card).toBeInViewport({ ratio: 1 });
+        await expectCardInView(card);
         await captureWindow(app, "relink-collapsed.png");
       }
       await toggle.click();
@@ -177,8 +215,7 @@ test("keeps relink actions on the card in both preview states", async () => {
       await scroll.blur();
       if (size.width === 1440) {
         await page.mouse.move(0, 0);
-        await card.scrollIntoViewIfNeeded();
-        await expect(card).toBeInViewport({ ratio: 1 });
+        await expectCardInView(card);
         await expect(apply).toBeInViewport({ ratio: 1 });
         await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, {
           timeout: 15_000,

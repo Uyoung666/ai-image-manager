@@ -301,7 +301,8 @@ test("keeps archive materials readable, responsive and tied to plugin settings",
         "background-color",
         "rgba(0, 0, 0, 0)"
       );
-      await assertBounds();
+      // The scrolled class is applied before the header transition finishes.
+      await expect(assertBounds).toPass({ timeout: 3000 });
       await header.getByRole("searchbox").fill("no matches here");
       await expect(page.locator("[data-task-key]")).toHaveCount(0);
       await header.getByRole("searchbox").fill("");

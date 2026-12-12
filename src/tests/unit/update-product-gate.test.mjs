@@ -21,6 +21,7 @@ import {
   repackTestSuccessorArchive,
   verifyMetadataFallback,
   verifyProductDownload,
+  verifyStandardProcess,
 } from "../../../scripts/release/update-product-gate.mjs";
 import {
   certificatePowerShellScript,
@@ -31,6 +32,16 @@ import {
   selectProductRequest,
 } from "../../../scripts/release/update-product-proxy.mjs";
 import { TestRuntime } from "../helpers/test-runtime";
+
+it.skipIf(process.platform !== "win32")(
+  "reports the PID and exit status when Windows cannot verify a process",
+  async () => {
+    await expect(verifyStandardProcess(2_147_483_647)).rejects.toThrow(
+      "PID 2147483647 failed: exit 1"
+    );
+  },
+  35_000
+);
 
 it("verifies the hosted candidate's official manifest route after an API limit", () => {
   const manifest = { tag: "v2.2.12", packages: {} };

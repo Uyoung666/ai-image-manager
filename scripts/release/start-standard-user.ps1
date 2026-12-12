@@ -197,12 +197,18 @@ public static class StandardReleaseUser {
         } finally { CloseHandle(primary); }
     }
 
-    public static void VerifyProcess(int pid) {
+    public static object VerifyProcess(int pid) {
         using (Process process = Process.GetProcessById(pid)) {
             IntPtr token;
             Require(OpenProcessToken(process.Handle, 0xF01FF, out token),
                 "Open application token with Chromium sandbox access");
             try { VerifyToken(token); } finally { CloseHandle(token); }
+            // Read the identity from the same process whose token we verified.
+            return new {
+                pid = process.Id,
+                createdAt = process.StartTime.ToUniversalTime().Ticks.ToString(),
+                path = process.MainModule.FileName
+            };
         }
     }
 
@@ -284,7 +290,8 @@ public static class StandardReleaseUser {
 '@
 
 if ($env:AIM_STANDARD_VERIFY_PID) {
-    [StandardReleaseUser]::VerifyProcess([int]$env:AIM_STANDARD_VERIFY_PID)
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    [StandardReleaseUser]::VerifyProcess([int]$env:AIM_STANDARD_VERIFY_PID) | ConvertTo-Json -Compress
 } else {
     $processId = [StandardReleaseUser]::Start(
         $env:AIM_STANDARD_EXECUTABLE,
