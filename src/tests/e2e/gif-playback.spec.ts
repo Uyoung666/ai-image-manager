@@ -299,6 +299,10 @@ test("GIF search, gallery and lightbox previews fit the window size matrix", asy
     const selectedPreview = cards
       .nth(0)
       .locator('img[aria-hidden="true"][src*="/image?"]');
+    // Opening the details panel can reflow and scroll the masonry grid.
+    // Re-enter the selected card at its new position before testing pointer-up.
+    await page.mouse.move(0, 0);
+    await cards.nth(0).hover();
     await expect(selectedPreview).toHaveCount(1);
     await page.mouse.down();
     await expect(hoverImage).toHaveCount(0);

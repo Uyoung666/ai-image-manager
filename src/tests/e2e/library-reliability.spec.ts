@@ -177,7 +177,9 @@ test("keeps relink actions on the card in both preview states", async () => {
       await scroll.blur();
       if (size.width === 1440) {
         await page.mouse.move(0, 0);
+        await card.scrollIntoViewIfNeeded();
         await expect(card).toBeInViewport({ ratio: 1 });
+        await expect(apply).toBeInViewport({ ratio: 1 });
         await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, {
           timeout: 15_000,
         });

@@ -295,7 +295,7 @@ const DELIVERY_JPEG = /^(JPEG copies|JPEG 副本)$/;
 const DELIVERY_EXPORT = /^(Export|导出)$/;
 const DELIVERY_EXPORT_ITEM =
   /^(Export Photo|导出照片)( \(\d+\))? Ctrl\+Shift\+E$/i;
-const DELIVERY_EXPORT_DIALOG = /^(Export \d+ photos|导出 \d+ 张照片)$/;
+const DELIVERY_EXPORT_DIALOG = /^(Export 1 photo|导出 1 张照片)$/;
 const DELIVERY_SHARE = /^(Generate Share Page|生成分享页)( \(\d+\))?$/;
 const DELIVERY_SHARE_DIALOG = /^(Generate Share Page|生成分享页面)$/;
 const DELIVERY_PUBLISH =
