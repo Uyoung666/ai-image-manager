@@ -111,9 +111,7 @@ function appEnv(root: string, overrides: NodeJS.ProcessEnv = {}) {
 }
 
 async function visitStorage(page: Page) {
-  await expect
-    .poll(() => page.evaluate(() => typeof window.__e2eNavigate))
-    .toBe("function");
+  await page.waitForFunction(() => typeof window.__e2eNavigate === "function");
   await page.evaluate((route) => window.__e2eNavigate?.(route), STORAGE_ROUTE);
   await expect(page.getByTestId(ACTIONS)).toBeEnabled();
 }
@@ -199,25 +197,11 @@ test("switches libraries in Storage and keeps controls and dialogs inside the wi
         await cleanup.locator("..").click();
         await expect(cleanup).toBeChecked();
       }
-      await dialog.getByRole("button", { name: CONFIRM }).click();
-      await expect
-        .poll(
-          async () => {
-            try {
-              const error = dialog.getByRole("alert");
-              if (await error.isVisible()) {
-                return error.textContent();
-              }
-              return (await dialog.isVisible())
-                ? await dialog.innerText()
-                : "closed";
-            } catch {
-              return "navigating";
-            }
-          },
-          { timeout: 60_000 }
-        )
-        .toBe("closed");
+      await Promise.all([
+        page.waitForEvent("domcontentloaded", { timeout: 60_000 }),
+        dialog.getByRole("button", { name: CONFIRM }).click(),
+      ]);
+      await expect(dialog).toBeHidden();
       await visitStorage(page);
       await expect(
         page.getByTestId("library-directory-current-path")
