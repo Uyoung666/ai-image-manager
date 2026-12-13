@@ -1,161 +1,135 @@
-# AI Image Manager v2.3.0 User Guide
+# AI Image Manager User Guide
 
-> A local-first photo manager for Windows. Build an index over your existing folders, then search, organize, curate, analyze, export, and share your library.
+[简体中文](GUIDE.md) · **English**　|　[Project home](README.en.md) · [Download](https://github.com/Uyoung666/ai-image-manager/releases/latest) · [v2.3.0 release notes](https://github.com/Uyoung666/ai-image-manager/releases/tag/v2.3.0)
 
-This guide covers v2.3.0. After upgrading, rescan existing folders to add their videos to the library.
+This guide covers v2.3.0 for Windows. Choose a starting point.
 
----
+| Start here | What you'll do |
+| --- | --- |
+| [First installation](#quick-start) | Install the app, add a small folder and run your first search |
+| [Upgrade an existing library](#upgrading-from-an-older-version) | Back up your data, update your installation and [rescan for videos](#import-and-play-videos) |
+| [Cull without importing](#import-free-culling) | Review a card or folder and [copy the originals you keep](#copy-originals-retry-and-add-to-the-library) |
+| [Troubleshoot a problem](#faq) | Look up a symptom and [create a diagnostic bundle](#create-a-diagnostic-bundle) if needed |
 
 ## Contents
 
-- [Before you start](#before-you-start)
-- [Quick start](#quick-start)
-- [Library sources and recovery](#library-sources-and-recovery)
-- [Photo browsing](#photo-browsing)
-- [Search](#search)
-- [Folder navigation](#folder-navigation)
-- [AI Smart Index](#ai-smart-index)
-- [Custom AI models](#custom-ai-models)
-- [Tag management](#tag-management)
-- [People management](#people-management)
-- [Albums and Smart Albums](#albums-and-smart-albums)
-- [Sequence management](#sequence-management)
-- [Wander](#wander)
-- [Dashboard](#dashboard)
-- [Photo culling](#photo-culling)
-- [Import-free culling](#import-free-culling)
-- [Duplicate detection](#duplicate-detection)
-- [Batch operations](#batch-operations)
-- [Export, sharing, and watermarks](#export-sharing-and-watermarks)
-- [Cloud storage](#cloud-storage)
-- [Trash](#trash)
-- [Settings](#settings)
-- [Privacy, network, and diagnostics](#privacy-network-and-diagnostics)
-- [Keyboard shortcuts](#keyboard-shortcuts)
-- [FAQ](#faq)
-
----
-
-## Before you start
-
-AI Image Manager reads the photo folders you choose. It creates a database, thumbnails, vector indexes, local model data, and logs in the application data directory. Importing does not automatically move or copy your original photos.
-
-### Supported systems
-
-- Windows 10 or 11, 64-bit
-- x64 processor
-- 8 GB RAM recommended; 16 GB or more for large libraries
-- SSD recommended, with space for derived data
-- DirectML GPU optional; unsupported systems use CPU
-
-Actual timing depends on image format, dimensions, storage, system load, and hardware. The recorded observations are below, rounded to whole seconds:
-
-| Workload | Import | AI embedding | Total |
-| ---: | ---: | ---: | ---: |
-| 1,000 photos | 30 seconds | 32 seconds | **62 seconds** |
-| 10,000 JPG photos in one day | about 340 seconds (5m 40s) | about 746 seconds (12m 26s) | **about 1,086 seconds (18m 06s)** |
-
-The one-day 10,000-photo run included import, thumbnail/EXIF/hash preparation, and SigLIP embedding; derived test data was removed afterward. These measurements come from an earlier version. Timing varies with hardware, library contents, and image format.
-
-### File formats
-
-The app accepts JPG, JPEG, PNG, WebP, AVIF, TIFF, TIF, HEIC, HEIF, GIF, BMP, ICO, plus camera RAW formats including CR2, CR3, NEF, NRW, ARW, SRF, SR2, DNG, ORF, RW2, RAF, PEF, RWL, 3FR, and RAW: 27 extensions in total.
-
-Video import is on by default for MP4, MOV, M4V, WebM, MKV and AVI. You can turn it off in Settings. If the app cannot play a particular codec, open the video in the system player.
-
-Hover over a GIF in the gallery or search discovery cards to preview it. Pause or scrub in the lightbox. AI indexing analyzes multiple frames. Static exports use a representative frame. Export the original to keep the animation. For mixed selections, check how many items the action will process or skip.
-
-HEIC / HEIF use built-in offline decoding without additional system codecs for imports, thumbnails, full previews, AI analysis and face processing. Primary-image selection, orientation and color are handled, and 10-bit HEIF is converted for display and analysis; not every HEIF encoding variant is supported. Imports reuse model input caches to reduce repeated decoding. AI progress updates per photo and distinguishes decoding, model and inference failures.
-
-RAW thumbnails, previews, and AI analysis primarily use embedded JPEG previews read with ExifTool. RAW files without a usable embedded preview may have limited support.
-
----
+| Task | Topics |
+| --- | --- |
+| Get set up | [Requirements](#supported-systems) · [File formats](#file-formats) · [Media support](#media-capabilities) · [Install](#quick-start) · [Upgrade](#upgrading-from-an-older-version) |
+| Browse | [Folders](#folder-navigation) · [Photos](#photo-browsing) · [Lightbox](#lightbox) · [Videos](#import-and-play-videos) · [GIFs](#animated-gifs) |
+| Find photos | [Search](#search) · [Match sources](#filter-by-match-source) · [AI Smart Index](#ai-smart-index) · [Custom models](#custom-ai-models) |
+| Organize and revisit | [Tags](#tag-management) · [People](#people-management) · [Albums](#albums-and-smart-albums) · [Sequences](#sequence-management) · [Wander](#wander) · [Dashboard](#dashboard) |
+| Select and clean up | [Library culling](#photo-culling) · [Free comparison](#free-comparison) · [Import-free culling](#import-free-culling) · [Duplicates](#duplicate-detection) · [Trash](#trash) |
+| Process and deliver | [Batch actions](#batch-operations) · [Originals and edits](#copy-originals-retry-and-add-to-the-library) · [Export and share](#export-sharing-and-watermarks) · [Cloud storage](#cloud-storage) |
+| Maintain your library | [Relink sources](#library-sources-and-recovery) · [Move or back up data](#storage-and-indexing) · [Settings](#settings) · [Plugins](#plugins) · [Privacy and diagnostics](#privacy-network-and-diagnostics) · [Shortcuts](#keyboard-shortcuts) |
 
 ## Quick start
 
-### Upgrading from an older version
-
-Quit the app and back up its data directory before upgrading. Keep the existing data directory and original photo folders. For a manual upgrade, download the matching installer from [GitHub Releases](https://github.com/Uyoung666/ai-image-manager/releases/latest) and install over your existing copy. For ZIP builds, extract the new version into a new directory and keep using the existing data directory.
-
-- **v2.2.4 and v2.2.5** report “Redirect was cancelled” when the updater follows a GitHub download redirect. Upgrade manually once. Use the same steps if you run into the download error.
-- **Setup and MSI installations with the updater enabled** can check for updates under **Settings → Software Update**. The app selects an available package for your installation. Upgrade ZIP builds and MSI installations with the updater disabled manually.
-- The app migrates an existing library database as needed when it opens. For libraries that still need the source schema introduced in v2.2.9, the app saves a `pre-library-reliability-*.db` database snapshot under `data/backups/` in the app data directory before migrating. Background checks then verify sources and fill in file fingerprints in batches.
-- Source status updates as checks progress. You can normally keep using the existing AI index. When photo content changes, the app refreshes that photo as needed. If the app reports an incompatible index, follow [Index upgrades and rebuilding](#index-upgrades-and-rebuilding).
-- To return to an earlier app version, quit the app and restore a pre-upgrade backup compatible with that version. The automatic snapshot contains only the database. Use a pre-upgrade backup of the app data directory for a complete restore.
-
 ### 0. Choose an installation method
 
-- Download `Setup.exe` for a one-click per-user installation with in-app updates. This is the recommended option for most users.
-- Download the `.msi` when the program itself must be installed on another drive. Its auto-update component is installed by default. MSI installs system-wide and requires administrator access.
-- Do not install both packages. Existing `Setup.exe` users should keep using in-app updates and do not need to migrate to MSI.
+Look under **Assets** on [GitHub Releases](https://github.com/Uyoung666/ai-image-manager/releases/latest). For a first installation on Windows x64, we recommend the file ending in `Setup.exe`.
 
-The program installation directory contains the app itself. The data directory selected during first-run onboarding contains the database, thumbnails, vector indexes, logs, and models. Changing one does not automatically change the other.
+| File | Installation | Updates |
+| --- | --- | --- |
+| `*Setup.exe` | Double-click to install for the current Windows user | In the app |
+| `.msi` | Choose the installation folder in the wizard. Requires administrator access | In the app by default, manually if you omit the updater |
+| `.zip` | Extract the entire archive and launch the app inside | Extract each new version into a new folder |
 
-A ZIP build runs after extraction. Setup and MSI installations with the updater enabled can check for newer stable releases under **Settings → Software Update**. To restore in-app updates on an older MSI installation with the updater disabled, install the newer MSI over it and enable the Auto Update component in the installer.
+Choose one installer. The updater uses `.nupkg` and `RELEASES`. Japanese requires a matching [language pack](#plugins).
 
 ### 1. First-run onboarding
 
-The first-run flow covers:
+1. **Data directory.** Choose a location with plenty of space, preferably on an SSD. The database, thumbnails, indexes and models go here. You'll add your photo folders separately.
+2. **GPU acceleration.** Check for DirectML support. You can use the CPU if you don't have a compatible GPU.
+3. **Language.** Choose English or Chinese and finish setup.
 
-1. **Data directory**: choose where the database, thumbnails, vector indexes, logs, and models are stored.
-2. **GPU acceleration**: detect DirectML and decide whether to enable it.
-3. **Finish**: choose Chinese or English and enter the home page.
-
-The release package includes the AI models required by the current version, so a normal first launch does not need an additional download. If a model is missing or fails verification, the app may request a recovery download, which requires network access.
-
-Do not close the app while the data directory is being migrated. The interface and index state refresh after migration completes.
+The release package includes the models. A recovery download may require internet access if a model is missing or fails verification.
 
 ### 2. Add a photo folder
 
-1. Click **Add Folder** on the home page.
-2. Choose a folder containing photos, or drop a folder into the window.
-3. Let the import queue process the files.
+Click **Add Folder** and choose a small collection you know well, or drop the folder on the home page. The app scans supported files, reads metadata, makes thumbnails and watches for additions and changes.
 
-The queue scans supported extensions, reads basic information and EXIF, creates thumbnails, and prepares AI tasks. Import runs in the background, so processed photos can be viewed while the queue continues.
-
-The app records the selected folder and watches for later changes. New or changed files enter incremental processing. If a file cannot be found, its record, manual tags, favorites, albums and culling history remain in the library.
-
-### Library sources and recovery
-
-Open **Settings → Library sources**. The source notice on the home page also opens this page. **Resolve in settings** in photo details or previews takes you directly to the affected photo. Issues are grouped by source folder. Choose **View affected photos** to see the list and search by filename or path.
-
-| Status | What to do |
-| --- | --- |
-| Offline | Reconnect the drive, then click **Check connection**. Cached previews remain available. |
-| Missing | The source is reachable, but the photo is absent from its recorded path. Choose a new location, or remove the record after confirming that the file is missing. |
-| Inaccessible | Restore device access or file permissions, then check again. |
-| Refresh failed | Restore access to the original and click **Retry update**. Paused AI work waits until you resume indexing. |
-
-You can also use **Check all sources** or check a single original from its photo card. A single-photo check verifies the recorded path. The app shows a placeholder when no preview is cached, and needs the original file to export it, move it, rename it, or upload it. Use **Regenerate preview** when the card offers it after a preview failure.
-
-1. If a path or drive letter changes, click **Choose new location** on the source folder or photo card and select the corresponding folder or file.
-2. Review the old path, new path, and match status. A matching full content hash verifies the file. If the library lacks a reliable earlier fingerprint, check the file yourself and explicitly confirm the match. Resolve any content mismatch, path conflict, or original still present before applying the change.
-3. Click **Update library locations** to save. This changes the paths recorded in the library. The preview expires after 10 minutes. Check again if files or records change, the preview expires, or the app restarts.
-
-Checks and relink jobs continue if you leave Settings. Return during the same app session to see undismissed results or a preview awaiting confirmation. You can cancel checks and verification before saving starts. Once saving begins, wait for the result. Source statuses already updated may remain after you cancel a check.
-
-The app automatically keeps the original photo record after a move only when the old file is confirmed missing and its full hash identifies a unique match. Review any ambiguous candidates. Separate copies with identical content keep separate records. When a photo is overwritten at the same path, the app keeps manual organization and refreshes EXIF, previews, and AI analysis. Older vectors are excluded from similarity searches during refresh. Review affected face confirmations and culling decisions against the new content.
-
-For a confirmed missing photo, choose **Remove missing record** on the photo card. Review the affected tag, album, face, and culling links before confirming. This action removes a library record. See [Trash](#trash) for photos you deleted in the app.
+Importing leaves the originals in place. Check which tasks still need the files before disconnecting a drive. To review a single shoot without adding it to the library, try [import-free culling](#import-free-culling).
 
 ### 3. Read import progress
 
-The home page and sidebar show scanning and AI status. Import, thumbnail creation, and AI embedding are separate phases: photos can be browsed before AI is ready, while semantic and image search require the relevant index.
+| What you see | What you can do |
+| --- | --- |
+| Thumbnails appearing during a scan | Browse available photos. Press `Space` for a quick preview. |
+| Files imported, AI indexing idle or paused | Search filenames or existing tags. Start or resume **AI Smart Index** in the sidebar. |
+| Some photos analyzed | Try semantic or image search. Photos waiting for analysis may still be missing from semantic matches. |
 
 ### 4. Recommended first workflow
 
-1. Add a small folder and confirm that paths and previews look correct.
-2. Check EXIF and RAW previews on several photos.
-3. Start AI indexing and wait for the progress to settle.
-4. Verify semantic search and image search.
-5. Add more year, project, or client folders.
-6. Run people recognition, duplicate detection, sequence detection, or culling as needed.
+1. Think of a photo you have, such as a sunset on a beach. Look it up by filename to confirm it has been imported.
+2. Once it's indexed, clear the filename and try `sunset by the sea`. Pick a description that fits your own collection.
+3. Too many matches? Filter by month or drag a close match into the search bar to find similar shots. No matches? Clear filters and check [index status](#index-states).
+4. Once you're happy with browsing, search and disk usage, add more folders.
 
----
+## Upgrading from an older version
+
+1. Note the data directory under **Settings → Storage**. Quit the app completely and back up the entire directory. Back up your original photo folders separately.
+2. Keep your current installation type. For Setup or MSI with the updater enabled, reopen the app and check **Settings → Software Update**. For a manual update, keep the app closed and run the matching installer or extract the ZIP into a fresh folder.
+3. Open the same data directory. Let any database migration finish and check your photos, favorites and albums. You can normally reuse your AI index.
+4. **Pick up existing videos.** Right-click each existing folder in the sidebar and select **Rescan this folder**, or [choose a folder from Library sources](#import-and-play-videos).
+
+If v2.2.4 or v2.2.5 reports `Redirect was cancelled`, upgrade manually once from [GitHub Releases](https://github.com/Uyoung666/ai-image-manager/releases/latest). To restore in-app updates for an older MSI installation, enable the updater in the new MSI wizard.
+
+Libraries that still need the source tracking changes from v2.2.9 get a database snapshot named `pre-library-reliability-*.db` in `data/backups/` before migration. This snapshot covers only the database. To roll back, quit the app and restore a full pre-upgrade backup compatible with the target version.
+
+Source checks and file fingerprinting continue in the background. Follow [Index upgrades and rebuilding](#index-upgrades-and-rebuilding) if the app reports an incompatible index.
+
+<a id="before-you-start"></a>
+
+## System and format support
+
+### Supported systems
+
+Windows 10 / 11 x64. We recommend at least 8 GB of RAM, or 16 GB for large collections. Allow room for the database, previews, models and index. Try a small folder first to estimate processing time on your hardware and file mix.
+
+### File formats
+
+| Type | Extensions |
+| --- | --- |
+| Common images | JPG, JPEG, PNG, WebP, AVIF, TIFF, TIF, HEIC, HEIF, GIF, BMP, ICO |
+| Camera RAW | CR2, CR3, NEF, NRW, ARW, SRF, SR2, DNG, ORF, RW2, RAF, PEF, RWL, 3FR, RAW |
+| Videos | MP4, MOV, M4V, WebM, MKV, AVI |
+
+- **RAW** thumbnails, previews, AI analysis and JPEG copies rely on embedded JPEGs. These can be smaller than the sensor image. Files without a usable preview have limited support.
+- **HEIC / HEIF** uses a built-in offline decoder. It handles the primary image, orientation and color, including conversion of 10-bit content for display. Some encoding variants may still fail to decode.
+- **Video** import depends on the file extension. In-app playback also depends on the codecs.
+
+### Media capabilities
+
+| Action | Still photos | Single-frame GIFs | Animated GIFs | Videos |
+| --- | --- | --- | --- | --- |
+| Import and browse | Yes | Yes | Yes | Yes |
+| Semantic analysis | Yes | Yes | Multiple frames | No |
+| Faces, sequences and visual similarity | Yes | When the source is available | No | No |
+| Exact file duplicate detection | Yes | Yes | Yes | No |
+| New culls and PK rounds | Yes | Skipped | Skipped | Skipped |
+| Export a JPEG copy | Yes | Still image | Representative frame | Skipped |
+
+GIFs with an unknown frame count stay out of face, sequence and visual similarity analysis until identified. For mixed selections, check the **included and skipped counts** before acting. The selection count can be higher than the number of files processed.
+
+## Folder navigation
+
+The sidebar folder tree follows the real directory hierarchy of indexed folders. Parent folders aggregate photo counts from their children.
+
+### Folder appearance
+
+Folder appearance is an in-app setting and does not modify directories on disk:
+
+1. Right-click a folder in the sidebar.
+2. Select **Folder Appearance**.
+3. Choose a color and icon badge.
+4. Save.
+
+If a source moves, goes offline, or loses a file, the library updates the source status and retains its photo records and organization. Use [Library sources and recovery](#library-sources-and-recovery) to check a source, relink a file, or review the impact before removing a confirmed missing record.
 
 ## Photo browsing
 
-Selecting a photo reveals its position when needed; closing details preserves your current browsing position. Sequence selection and arrow-key navigation reveal the target frame within its group, and paused playback keeps the current frame.
+Select a photo to inspect it. Closing the details panel returns you to the same position in the grid. Selecting a sequence member brings that frame into view.
 
 ### Main interface
 
@@ -216,26 +190,58 @@ The lightbox keeps your viewing position while zooming or loading a sharper imag
 
 Lightbox actions affect the viewing session and do not rewrite the original file. Rotation and slideshow state are not automatically written to photo metadata.
 
----
+## Import and play videos
+
+New folders include videos by default. If videos from an existing folder are missing after an upgrade, right-click the folder in the sidebar and select **Rescan this folder**. The scan runs in the background and keeps the existing library records.
+
+Alternatively, go to **Settings → Library sources**, enable **Import videos** and click **Choose a folder to rescan for videos**. Turn off video import here if you only want to scan for images.
+
+Look for a duration badge in the grid. Select a video to see its resolution, frame rate, codecs and file location, then open it to play. If the app cannot decode the video, choose **Open in system player**. Technical details depend on what the file provides.
+
+## Animated GIFs
+
+| Task | Action |
+| --- | --- |
+| Preview an animation | Hover over its card in the library or search suggestions. Move the pointer away to return to the cover. |
+| Inspect a frame | Open the GIF, pause it and drag the playhead. |
+| Change playback | **Settings → App behavior** has separate controls for **Play GIFs on hover**, **Play GIFs when opened** and **Loop GIF playback**. |
+| Search by content | AI examines multiple frames. Describe the scene once indexing finishes. |
+| Keep the full animation | Export the **Original**. JPEG copies and static galleries use a representative frame. If the first frame is transparent, the app can pick a visible frame later in the animation. |
+
+If you only see a cover, check the [hover conditions](#why-wont-a-gif-play-on-hover). Two animations with the same first frame can have very different content.
 
 ## Search
 
-Combined queries and filters use stable pagination. Library and tag changes refresh affected results, while obsolete requests are cancelled to keep delayed responses from replacing the current search.
+Start in the search bar on the home page. Choose one clue, then add filters if you get too many matches.
 
-The home search bar supports several modes. Date, tag, and EXIF constraints can be combined with a search.
+| What you remember | Where to start |
+| --- | --- |
+| A scene | Try `a fox in the snow` in [semantic search](#1-semantic-search) |
+| A similar shot | Drag a reference into the bar for [image search](#2-image-search) |
+| Part of a filename | Try a [wildcard](#4-filename-wildcards) such as `IMG_*.jpg` |
+| A date or camera | Use [date and EXIF filters](#3-exif-and-precise-filters) |
+| A person, album or setting | Press `Ctrl + K` to open [global search](#5-global-search) |
 
 ### 1. Semantic search
 
-Enter a natural-language description, for example:
+Enter `sunset by the sea`, `autumn leaves` or `海边的日落`. The app compares the text with indexed images locally. The score reflects how closely a picture matches the description. For an exact period, add a date filter.
 
-- `落日海滩`
-- `秋天的红叶`
-- `猫咪特写`
-- `sunset by the beach`
+Semantic search needs working models and an image index. While indexing continues, you can use filenames, existing tags, people or metadata.
 
-The local AI converts the text into a query vector and returns photos ranked by visual-semantic relevance.
+### Filter by match source
 
-Semantic search requires the image and text indexes. If AI is still processing, the model is unavailable, or the vector database is being repaired, the app shows the current state. Filename, tag, people, and metadata search remain available.
+After a text search returns results, open the **All** dropdown in the search bar. The available choices depend on your results.
+
+| View | What it shows |
+| --- | --- |
+| All | Results for your query within the active filters |
+| Tag matches | Photos with matching tags. An exact tag can bring back a photo even without a semantic match. |
+| Semantic matches | Photos whose visual content matches the description |
+| Other | Results from other match sources, when present |
+
+For example, search for `fox` and choose **Tag matches** to review photos tagged “fox”. Switch to **Semantic matches** to find shots you may never have tagged. A photo can appear in both views, so the counts can overlap. `≥` means at least that many results are known so far.
+
+This menu tells you **how a photo matched the query**. To require a particular tag, use the tag filter in the filters panel.
 
 ### 2. Image search
 
@@ -291,25 +297,6 @@ Save text queries and filters as presets, then rename, delete or apply them agai
 
 Gallery exploration offers themed recommendations that you can open or refresh. Local AI semantic and image search may return biased or incomplete results. Check originals and precise filters; relevance scores are not factual judgments.
 
----
-
-## Folder navigation
-
-The sidebar folder tree follows the real directory hierarchy of indexed folders. Parent folders aggregate photo counts from their children.
-
-### Folder appearance
-
-Folder appearance is an in-app setting and does not modify directories on disk:
-
-1. Right-click a folder in the sidebar.
-2. Select **Folder Appearance**.
-3. Choose a color and icon badge.
-4. Save.
-
-If a source moves, goes offline, or loses a file, the library updates the source status and retains its photo records and organization. Use [Library sources and recovery](#library-sources-and-recovery) to check a source, relink a file, or review the impact before removing a confirmed missing record.
-
----
-
 ## AI Smart Index
 
 ### What AI indexing does
@@ -330,7 +317,7 @@ Import and AI indexing are separate. After adding a new folder, prefer increment
 
 ### Index upgrades and rebuilding
 
-v2.2.9 migrates the database at startup and can continue using the existing AI index. The app refreshes individual photos when their content changes and respects your AI pause setting. To regenerate older AI results on demand, use **Settings → AI Index → Rebuild AI Index**.
+After an upgrade you can usually reuse your index. The app refreshes individual photos as their content changes and respects your pause setting.
 
 If the app reports an incompatible older AI index, open **Settings → AI Index → Rebuild AI Index**. Semantic search and image search are unavailable while the existing index is incompatible; filename, tag and person searches remain available. Rebuilding preserves original images, manual tags and favorites, and does not require importing your photos again. Processing time depends on your library and hardware.
 
@@ -338,59 +325,30 @@ If the app reports an incompatible older AI index, open **Settings → AI Index 
 
 DirectML can be used for image embedding and face recognition:
 
-1. Detect the GPU in step 2 of onboarding, or open **Settings → Acceleration**.
-2. Click **Detect GPU**.
-3. Enable the setting if DirectML is available.
-4. Restart the indexing task for the change to apply.
+1. Detect your GPU in step 2 of onboarding, or go to **Settings → GPU Acceleration** and click **Detect GPU**.
+2. Enable acceleration if DirectML is available.
+3. Restart the indexing task for the change to apply.
 
 If probing fails, the GPU is unsupported, or runtime execution fails, the app falls back to CPU. The speedup depends on the GPU, driver, image set, and concurrency; a result from one device is not a universal guarantee.
 
 ### Bundled models
 
-The release includes the following local models. Their responsibilities are separate: standard semantic and visual retrieval is provided by SigLIP (with OPUS-MT translating Chinese queries when needed), while the people-recognition pipeline uses YuNet + SFace.
+| Model | Work done locally |
+| --- | --- |
+| SigLIP Base Patch16-224 | Represents images and text as comparable vectors for text and image search, tag suggestions and visual similarity checks |
+| OPUS-MT Chinese to English | Translates Chinese queries into English for SigLIP when needed |
+| YuNet | Locates faces and facial landmarks |
+| SFace | Compares facial features to help group people |
 
-| Model | Capabilities | Used for | Does not do |
-| --- | --- | --- | --- |
-| **SigLIP Base Patch16-224** | Image and text embeddings in one 768-dimensional, L2-normalized vector space | Chinese/English text-to-image search, image-to-image search, AI tag suggestions, visual duplicate detection, and similar-photo candidate groups | Image generation, photo editing, OCR, or face recognition |
-| **OPUS-MT Chinese to English** | Local Chinese-to-English query translation | Converts Chinese search terms before they enter SigLIP text embeddings for Chinese semantic search | Image generation, image/face feature extraction, or general-purpose translation |
-| **YuNet** | Face detection and five-point facial-landmark localization; outputs face boxes and locations | Finds faces and supplies locations/landmarks to the people workflow | Identity recognition, general image embeddings, or semantic search |
-| **SFace** | 128-dimensional face embeddings | Face similarity, people clustering, and people management | Face detection, general image embeddings, or text-to-image search |
-
-See [THIRD_PARTY_MODEL_NOTICES.md](THIRD_PARTY_MODEL_NOTICES.md) for sources, versions, purposes, and licenses.
+See the [third-party model notices](THIRD_PARTY_MODEL_NOTICES.md) for sources and licenses.
 
 ### Current standard model capabilities
 
-The current standard embedding adapter is `siglip-v1-base-patch16-224` (SigLIP Base Patch16-224). It provides:
-
-- Image and text embeddings in one 768-dimensional, L2-normalized vector space.
-- Text-to-image search for Chinese and English natural-language queries.
-- Image-to-image search based on visual similarity.
-- Image/label similarity for AI tag suggestions.
-- Visual duplicate detection and visually similar candidate groups.
-
-The standard model uses updated image preprocessing and index fingerprints. Semantic retrieval policies have dedicated regression coverage; tag and visual duplicate thresholds remain under further validation, so the new vector space is not considered fully recalibrated. Chinese queries may be translated to English locally by OPUS-MT before entering the text-to-image flow; people-related capabilities are handled separately by YuNet (detection and landmarks) and SFace (face features). Model results support retrieval and assisted organization and should still be reviewed against the actual photo content.
+SigLIP uses normalized 768-dimensional vectors to compare images and text. Two close matches can be separate frames of a burst, crops or edits. Check the originals before confirming people, accepting tags or removing duplicates.
 
 ### Custom AI models
 
-The current release uses **SigLIP v1** as its standard embedding model. External model import, model switching, and user-facing model downloads are not available.
-
-The project keeps a pluggable model-adapter layer for future extensions. A future adapter can connect an external model without changing the database schema, changing search business logic, or increasing the default installer size, provided the model is properly adapted and calibrated.
-
-A custom model must provide:
-
-- Image and text embedding
-- Fixed vector dimensions and normalization rules
-- A model artifact manifest with SHA-256 values
-- Image preprocessing and output configuration
-- A stable model fingerprint
-- An independent threshold profile
-- A vector index isolated from the active model
-
-After changing models, the old vector store cannot be reused directly. A new vector index must be built and matched to the model fingerprint. An uncalibrated custom model is not used for automatic tag acceptance or duplicate-photo confirmation.
-
-This release exposes the extension foundation only. It does not provide a custom-model UI, model download flow, or bundled support in the installer. Custom model integration is a developer capability; placing model files in the `models` directory does not enable them.
-
----
+Version 2.3.0 uses SigLIP v1. There is no user control to import or switch models. Dropping a file into `models` does not activate it. Each model requires compatible preprocessing, an index and calibrated similarity thresholds.
 
 ## Tag management
 
@@ -425,8 +383,6 @@ In the photo detail panel, click **Analyze Suggested Tags**:
 
 Suggestions remain available after analysis so you do not need to re-run it immediately.
 
----
-
 ## People management
 
 People recognition uses local face detection and feature clustering. It is an organization aid; review before merging people or applying batch actions.
@@ -453,8 +409,6 @@ Progress is shown during the scan. DirectML is optional, with automatic CPU fall
 
 Lighting, angle, occlusion, face size, and image quality affect grouping. Correct mistakes with merge, split, removal, or reclustering.
 
----
-
 ## Albums and Smart Albums
 
 ### Regular albums
@@ -480,8 +434,6 @@ To create one:
 5. Save.
 
 Common presets include the last 7 days, last 30 days, this year, and this day last year. Photos missing a field required by a rule do not match that rule.
-
----
 
 ## Sequence management
 
@@ -519,96 +471,47 @@ Open a sequence to:
 
 Sequence detection creates in-app relationships only. It does not delete photos or modify files in the source folder.
 
----
-
-## Wander
-
-Wander helps rediscover the library when you are not running a specific search.
-
-### Start manually
-
-Open **Settings → Wander** and click **Start Now**. Wander requires at least two available photos.
-
-### Automatic idle Wander
-
-Enable **Wander when idle**, then choose:
-
-- Idle time: 10, 15, or 30 minutes
-- Presentation: parallax photo wall or slideshow, with a preview in settings
-- Parallax flow speed: slow, normal, or fast; slideshow interval: 3, 5, or 10 seconds
-- Content mode: automatic rotation, time capsule, theme, rediscovery, or hamster wheel
-
-Automatic Wander starts only while the app is visible, no dialog is open, and no background task is running.
-
-### Save a round
-
-Pause or exit at any time. Choose **Save Round as Album** to store the current selection as a regular album. Photos are organized, not copied.
-
----
-
-## Dashboard
-
-Open **Dashboard** for library statistics and shooting insights. Choose all time, this year, the last 12 months, or a custom date range.
-
-| Area | Contents |
-| --- | --- |
-| Overview | Photo count, selected range, date coverage, and library health |
-| Gear | Brand, camera, and lens distributions |
-| Exposure | Focal length, aperture, ISO, shutter, and exposure mode |
-| Technique | Focus, metering, white balance, drive mode, and other available EXIF |
-| Time | Year, month, date, and time-of-day patterns |
-| Places and color | GPS map, color coverage, hue, and saturation |
-
-Click a chart category, bar, or color to drill down to matching photos on the home page. Missing EXIF or advanced metadata lowers chart coverage but does not affect normal browsing.
-
----
-
 ## Photo culling
 
-Culling is useful for travel, events, burst sets, and pre-edit selection. Open **Culling** from the sidebar and click **New Cull**.
+| Goal | Start with | How you decide |
+| --- | --- | --- |
+| Remove blinks or missed focus from a shortlist | Curate | Keep or reject each shot |
+| Rank similar compositions | PK / Duel | Pick a winner in each pair |
+| Inspect several ranked shots closely | [Free comparison](#free-comparison) | Pin a reference, cycle through candidates and explicitly keep your picks |
+| Work directly from a card | [Import-free culling](#import-free-culling) | Open a folder and review or compare the photos |
 
 ### Create a session
 
-Choose:
-
-- A session name, such as “Hokkaido selection”
-- A source folder or photos selected on the home page
-- **PK / Duel** or **Curate** mode
-- Quick, Standard, or Fine PK strategy
-- Sort by time or similarity
+Open **Photo Culling** and choose **Cull from library**. Name the session and choose a folder or photos selected on the home page. Sort by time or similarity. Choose Curate or Duel mode. PK offers quick, standard and fine strategies. New culls and PK rounds skip videos and all GIFs.
 
 ### PK / Duel mode
 
-Compare two photos side by side:
+1. Once both photos load, press `←` or `→` to pick the better shot. Press `D` for a draw, `Space` or `↓` to skip, and `Ctrl + Z` to undo.
+2. **Check details.** Enable **Link views**. Scroll to zoom, drag to pan or double-click for actual pixels. Hold `Shift` to adjust only one side. Press `0` to fit the images to the window.
+3. **Inspect the same area across pairs.** Turn on **Keep view when switching**. This works with compatible orientations and aspect ratios. The lock pauses if they change or dimensions are unknown. Check the quality badge. A preview at actual pixels can have less detail than the original.
+4. Review the Elo ranking in Results and confirm the photos to keep. Marking a photo kept or rejected during an active round does not remove it from later pairs. When a round ends automatically, you can undo its last decision from Results to resume.
 
-- `←` record a win for the left photo
-- `→` record a win for the right photo
-- `Space` or `↓` skip
-- `D` mark a draw
-- `Ctrl + Z` undo
-- `+` / `-` zoom
-- `0` fit to screen
-- Scroll to zoom, drag to pan, double-click to toggle actual pixels
-
-Compatible photos can link zoom and pan. Enable **Keep view when switching** to reuse the same position on compatible pairs. Hold Shift while using the mouse to adjust one side. The quality badge shows whether the displayed resource is a preview or the original. Comparisons produce an Elo ranking. If a library photo becomes temporarily unavailable, retry or view the current results while the round remains active. After a round ends automatically, use **Undo last PK decision** in results to reopen it.
+The app suggests breaks during long sessions. If originals become unavailable, retry or view the results so far. Saved progress is retained.
 
 ### Curate mode
 
-Review one photo at a time:
+Press `→` to keep, `←`, `↓` or `Space` to reject, and `Ctrl + Z` to undo. Zoom and inspect capture details as in Duel mode.
 
-- `→` keep
-- `←`, `↓`, or `Space` reject
-- `S` skip similar photos
-- `Ctrl + Z` undo
+> **Check the count.** With similar shots available, `S` opens the **Reject similar** confirmation. Confirming marks multiple photos as rejected. You can undo the decision. The files stay in place.
 
-Zoom, pan, EXIF review, and actual-pixel inspection work the same way as in PK mode.
+### Free comparison
+
+1. Select at least two visible photos in the grid or list of **PK results** and choose **Free comparison**.
+2. Keep the reference on the left. Use `←` / `→`, the previous and next controls or the thumbnail strip to switch candidates on the right. Arrow keys here never score a pair.
+3. To compare several shots of a fox jumping, for example, choose **Set as reference** on the pose you like. The next unreviewed candidate appears first when available. With two photos, the images swap sides.
+4. Turn on **Link views** and **Keep view when switching** to compare focus. In narrow windows, look under **View settings**.
+5. Only **Keep this photo** records a keep decision here. Press `?` for shortcuts or `Esc` to return to the ranking with your selection intact.
 
 ### Process results
 
 The result view supports:
 
 - Sorting by rating, status, or date
-- Select at least two ranked photos for **Free comparison**. Use the arrows to switch candidates. **Set as reference** advances to the next unseen candidate when one remains and swaps sides when comparing two photos. Use the top toolbar to adjust the view. In a narrow window, open **View settings** for the switches. Press `?` for shortcuts. **Keep this photo** records the selection.
 - Entering a count and marking Top-N as kept
 - Batch keep, reject, album, and export actions
 - Moving rejected photos to the 30-day trash
@@ -616,19 +519,21 @@ The result view supports:
 
 Earlier culling decisions remain in the session history. If a library culling result flags photos whose content changed, click **Review again** to start a separate curation session for photos whose sources are available and whose refresh is complete. Photos that are still pending are skipped, and the earlier session and decisions remain intact.
 
----
-
 ## Import-free culling
 
-Use **Import-free culling** in the sidebar or culling page, or drop a folder onto the culling list. Select a local folder, memory card or external drive. No library import or AI indexing is required. Existing watchers and AI settings still apply if the source is already managed by the library.
+Choose **Cull without importing** in the sidebar or on the culling page, or drop a folder onto the culling list. You can start with a local folder, memory card or external drive. Existing library watchers and AI settings still apply if the folder is already managed.
+
+1. Select **Review one by one**, **Compare directly** or **Review, then compare**. In a comparison workflow you can choose a quick, standard or fine strategy.
+2. Review the shots and check your picks in Results. Progress is saved automatically. New culls and PK rounds skip videos and GIFs.
+3. Choose **Copy kept originals** to deliver the files. Review the destination and sidecars first. **Add to library** is a separate action.
 
 ### Choose a workflow and review results
 
-Choose **Curate**, **Direct PK**, or **Curate then PK**. The default uses the folder name and Curate. Start after the first usable photo is discovered while scanning and previews continue in the background. PK workflows remember the quick, standard or fine comparison strategy. Projects save decisions and comparison progress automatically.
+The default uses the folder name and one-by-one review. Start as soon as the first usable photo appears. Scanning and preview generation continue in the background.
 
-**Direct PK** shows the PK and Results pages. New culling tasks and PK rounds skip GIF files.
+**Compare directly** has PK and Results pages. **Review, then compare** compares only keepers. Ending review early excludes unreviewed photos. With fewer than two keepers, go directly to Results.
 
-The combined workflow compares only keepers; unreviewed photos are excluded when Curate ends early. With fewer than two keepers, go directly to results. Results show final selections and individual PK rounds. Start a new round from a selected subset if needed. Comparisons alone do not change the final keep list. Explicitly applying the top N changes only that round's candidates and supports undo; photos outside the round stay unchanged. Non-participants have no rank for that round.
+Each PK round keeps its own ranking and progress. Start a new round from a subset in the results grid. Pair decisions alone do not change the final keep list. **Keep only the top N in this round** affects only that round's candidates and can be undone. Other photos retain their decisions and have no rank in this round.
 
 ### Offline previews and source recovery
 
@@ -638,15 +543,23 @@ If the drive letter or root folder changes, use **Relink source**, inspect verif
 
 ### Copy originals, retry and add to the library
 
-Choose **Copy kept originals**, or copy selected photos from results. Review the destination, original, XMP and ACR counts, total size, and unavailable files. For `IMG.NEF`, the app looks for `IMG.NEF.xmp`, `IMG.xmp` and `IMG.acr` in the same folder. If both `IMG.NEF` and `IMG.JPG` are selected, each shared sidecar is copied once. If only one is selected, choose whether to include or skip each group. The task manifest lists sidecars skipped by choice. Save edits stored only in an editing catalog to sidecars before copying. Other names and formats, such as numbered darktable edits and `.pp3` files, require separate handoff.
+1. Choose **Copy kept originals** or select photos to copy from Results. Choose a destination outside the source. The output preserves relative folders, filenames and original bytes.
+2. Review the counts of originals, XMP and ACR files, total size, unavailable files and shared sidecars. If your edits exist only in an editing catalog, save them to sidecars first.
+3. Confirm the file list and start copying. The app verifies the SHA-256 hashes of source and destination files. Canceling keeps completed copies.
 
-The output keeps relative paths, filenames and original bytes. Review the updated preview if the source, files or destination change before copying starts. SHA-256 verification checks each copied source and destination file.
+For example, suppose `IMG.NEF` and `IMG.JPG` share a folder.
 
-The destination cannot be inside the source folder. The file list is fixed when the task starts. Cancellation keeps completed files. Retry the original task after insufficient space, permission errors, source loss or interruption; completed files are checked and conflicting or modified targets are not overwritten. Relinking does not rewrite old copy task source paths; create a new task for a new source. If the destination is already watched by the library, confirm that its existing import behavior remains active.
+| Sidecar | What happens |
+| --- | --- |
+| `IMG.NEF.xmp` | Travels with the corresponding NEF original |
+| `IMG.xmp` and `IMG.acr` | Each shared file is copied once if both photos are selected. With only one selected, choose whether to include or skip each group in the preview. |
+| Numbered edits, `.pp3` and other names or formats | Hand these off separately. |
 
-If some source folders are offline during inspection, you can still copy from the available folders. After reconnecting, create a new task to include any XMP or ACR files that could not be discovered earlier.
+**After an interruption**, fix disk space, permissions or connectivity and retry the original task. It verifies completed files and will not overwrite conflicting or modified targets. After relinking to a different location, create a new task.
 
-**Add to library** is separate. Choose verified output or available originals and confirm the exact list. Only those files are imported, with folder entries for navigation; this does not add automatic scanning or watching. AI processing then follows the existing library settings.
+**If sidecars are missing**, check the manifest for skipped files. You can skip a locked optional sidecar or copy originals from the folders that are online. After reconnecting a folder, start a new task to discover sidecars missed during inspection.
+
+**Add to library** lets you choose verified copies or available originals. Confirm the list to import just those files and register their folder locations for navigation. This adds no automatic scanning or watching. Existing watchers and AI preferences still apply to folders already in the library.
 
 ### Archive, restore and clean up
 
@@ -655,8 +568,6 @@ Folder projects and library sessions share the culling list. Archive either from
 **Clear archives** confirms the total across all archived tasks, including those hidden by search. It permanently removes culling records, comparison progress and project previews while retaining originals, copied output and library photos. Tasks restored or re-archived after confirmation are skipped. Failed items remain for retry.
 
 The project menu also offers renaming, preview cleanup and deletion. Preview cleanup preserves decisions and allows later preparation. Deleting a project removes records and managed previews while retaining source files, output and photos already added to the library.
-
----
 
 ## Duplicate detection
 
@@ -674,6 +585,8 @@ Open **Duplicate Photos** and start a scan. Exact duplicates can be reviewed wit
 
 Visual similarity is not permission to delete. Review size, EXIF, sharpness, and intended use before choosing a keeper.
 
+**Animated GIFs** are checked for exact file matches only. They skip visual comparisons based on a still frame. If a scan partially fails, review the verified results and run the scan again to finish the remaining checks.
+
 ### Cleanup workflow
 
 1. Open a duplicate group.
@@ -682,7 +595,15 @@ Visual similarity is not permission to delete. Review size, EXIF, sharpness, and
 4. Click **Clean Up** and verify the count and estimated space.
 5. Confirm; selected files move to the app trash instead of being immediately destroyed.
 
----
+## Trash
+
+Deleting a photo in the app first moves its record to the app trash for 30 days by default. After that, the app attempts to move verified originals to the Windows Recycle Bin.
+
+| Action | Description |
+| --- | --- |
+| Restore | Restore the photo record to the library. If the source is offline, reconnect it to continue. |
+| Move to system recycle bin | End the app retention period early and let Windows manage the file after the app verifies its identity. |
+| Empty | Process the app trash in bulk. If the original is confirmed missing, only the trash record is cleared. Items stay pending if the photo changed, its identity cannot be verified, or its source is offline or inaccessible. |
 
 ## Batch operations
 
@@ -712,16 +633,21 @@ The album picker remembers the recent destination. Export remembers format, qual
 
 Presets include `Date_Camera_Index`, `Date_Index`, `Original_Date`, and `Date_Original`. Batch rename changes filenames on disk; review the preview and conflict warnings before applying it.
 
----
-
 ## Export, sharing, and watermarks
+
+| Recipient | Choose | Check before delivery |
+| --- | --- | --- |
+| Photo editor | [Copy kept originals](#copy-originals-retry-and-add-to-the-library) | Shared edits, sidecars and embedded GPS |
+| Someone who needs the source files | ZIP of originals | Original names and embedded metadata |
+| Someone reviewing finished shots | JPEG copies | Size, quality, watermark and gallery fields |
+| Someone viewing in a browser | HTML share page | Published details, access controls and storage location |
 
 ### ZIP export
 
 Press `Ctrl + Shift + E` or use the bottom action bar:
 
 - **Original** packages the source files byte for byte, retaining embedded metadata such as GPS.
-- **JPEG copies** lets you set quality, keep the original dimensions or limit the width, and apply a saved watermark. The JPEG files omit embedded capture metadata and GPS from the sources.
+- **JPEG copies** let you set quality, keep the original dimensions or limit the width, and apply a saved watermark. The JPEG files omit embedded capture metadata and GPS from the sources.
 
 JPEG copies of RAW photos use the resolution of their embedded previews. Choose Original to deliver the full sensor data.
 
@@ -737,14 +663,12 @@ Access control and retention after cloud publication are controlled by the provi
 
 ### Watermarks
 
-Open **Settings → Watermark** to:
+Open **Settings → Watermark Settings** to adjust these options.
 
 - Choose a text or image watermark
 - Use nine anchors or drag the preview to position it
 - Adjust margin, opacity, font size, or image scale
 - Enable the watermark to apply it by default to JPEG copies. You can change the selection for each export.
-
----
 
 ## Cloud storage
 
@@ -755,11 +679,11 @@ Open **Settings → Watermark** to:
 
 ### Configure a provider
 
-1. Open **Settings → Cloud Sync**.
+1. Open **Settings → Cloud Storage & Upload**.
 2. Click **Add Configuration**.
 3. Choose WebDAV or S3.
-4. Enter the URL, bucket, account, credentials, and related fields.
-5. Click **Test**, then save.
+4. Enter the server URL and account for WebDAV, or the endpoint, bucket and access credentials for S3.
+5. Save the configuration, then click **Test** in the list to check the connection.
 
 ### Upload and share
 
@@ -767,21 +691,72 @@ After configuration, use a photo selection, context menu, or share dialog to sta
 
 Provider permissions, encryption, access controls, costs, and privacy policies are controlled by the provider. Never expose access keys, secret keys, or WebDAV passwords in an Issue, log, or screenshot.
 
----
+## Dashboard
 
-## Trash
+Open **Dashboard** for library statistics and shooting insights. Choose all time, this year, the last 12 months, or a custom date range.
 
-Deleting a photo in the app first moves its record to the app trash for 30 days by default. After that, the app attempts to move verified originals to the Windows Recycle Bin.
-
-| Action | Description |
+| Area | Contents |
 | --- | --- |
-| Restore | Restore the photo record to the library. If the source is offline, reconnect it to continue. |
-| Move to system recycle bin | End the app retention period early and let Windows manage the file after the app verifies its identity. |
-| Empty | Process the app trash in bulk. If the original is confirmed missing, only the trash record is cleared. Items stay pending if the photo changed, its identity cannot be verified, or its source is offline or inaccessible. |
+| Overview | Photo count, selected range, date coverage, and library health |
+| Gear | Brand, camera, and lens distributions |
+| Exposure | Focal length, aperture, ISO, shutter, and exposure mode |
+| Technique | Focus, metering, white balance, drive mode, and other available EXIF |
+| Time | Year, month, date, and time-of-day patterns |
+| Places and color | GPS map, color coverage, hue, and saturation |
 
----
+Click a chart category, bar, or color to drill down to matching photos on the home page. Missing EXIF or advanced metadata lowers chart coverage but does not affect normal browsing.
+
+To check which lens you used most this year, select **This year** and open the gear breakdown. Click a lens to see its photos. Check EXIF coverage in the overview first. Files without lens metadata cannot count toward a specific lens.
+
+## Wander
+
+Wander helps rediscover the library when you are not running a specific search.
+
+### Start manually
+
+Open **Settings → Wander** and click **Start wandering now**. Wander requires at least two available photos.
+
+### Automatic idle Wander
+
+Enable **Wander when idle**, then choose:
+
+- Idle time: 10, 15, or 30 minutes
+- Presentation: parallax photo wall or slideshow, with a preview in settings
+- Parallax flow speed: slow, normal, or fast; slideshow interval: 3, 5, or 10 seconds
+- Content mode: automatic rotation, time capsule, theme, rediscovery, or hamster wheel
+
+Automatic Wander starts only while the app is visible, no dialog is open, and no background task is running.
+
+### Save a round
+
+Pause or exit at any time. Choose **Save Round as Album** to store the current selection as a regular album. Photos are organized, not copied.
+
+## Library sources and recovery
+
+Open **Settings → Library sources**. The source notice on the home page also opens this page. **Resolve in settings** in photo details or previews takes you directly to the affected photo. Issues are grouped by source folder. Choose **View affected photos** to see the list and search by filename or path.
+
+| Status | What to do |
+| --- | --- |
+| Offline | Reconnect the drive, then click **Check connection**. Cached previews remain available. |
+| Missing | The source is reachable, but the photo is absent from its recorded path. Choose a new location, or remove the record after confirming that the file is missing. |
+| Inaccessible | Restore device access or file permissions, then check again. |
+| Refresh failed | Restore access to the original and click **Retry update**. Paused AI work waits until you resume indexing. |
+
+You can also use **Check all sources** or check a single original from its photo card. A single-photo check verifies the recorded path. The app shows a placeholder when no preview is cached, and needs the original file to export it, move it, rename it, or upload it. Use **Regenerate preview** when the card offers it after a preview failure.
+
+1. If a path or drive letter changes, click **Choose new location** on the source folder or photo card and select the corresponding folder or file.
+2. Review the old path, new path, and match status. A matching full content hash verifies the file. If the library lacks a reliable earlier fingerprint, check the file yourself and explicitly confirm the match. Resolve any content mismatch, path conflict, or original still present before applying the change.
+3. Click **Update library locations** to save. This changes the paths recorded in the library. The preview expires after 10 minutes. Check again if files or records change, the preview expires, or the app restarts.
+
+Checks and relink jobs continue if you leave Settings. Return during the same app session to see undismissed results or a preview awaiting confirmation. You can cancel checks and verification before saving starts. Once saving begins, wait for the result. Source statuses already updated may remain after you cancel a check.
+
+The app automatically keeps the original photo record after a move only when the old file is confirmed missing and its full hash identifies a unique match. Review any ambiguous candidates. Separate copies with identical content keep separate records. When a photo is overwritten at the same path, the app keeps manual organization and refreshes EXIF, previews, and AI analysis. Older vectors are excluded from similarity searches during refresh. Review affected face confirmations and culling decisions against the new content.
+
+For a confirmed missing photo, choose **Remove missing record** on the photo card. Review the affected tag, album, face, and culling links before confirming. This action removes a library record. See [Trash](#trash) for photos you deleted in the app.
 
 ## Settings
+
+Open [Library sources](#import-and-play-videos) to rescan for videos or [App behavior](#animated-gifs) to change GIF playback.
 
 ### Appearance and interaction
 
@@ -803,7 +778,7 @@ With the built-in **ASCII Ocean** theme and background interaction enabled, move
 
 #### Install, preview, and enable
 
-1. Click **Install Plugin** and choose a plugin package.
+1. Click **Install plugin** and choose a plugin package.
 2. Review its name, author, version, compatibility, and requested capabilities before confirming.
 3. A newly installed plugin is not enabled automatically and does not replace the current theme.
 4. Select a plugin and click **Preview** to try it temporarily; enable it only after you are satisfied.
@@ -836,9 +811,13 @@ Use **Settings → Storage → Data Directory → Manage library** to create an 
 - View the database location and library source status
 - Open [Library sources](#library-sources-and-recovery) to check a source, relink a location, or review the impact before removing a confirmed missing record
 
-### GPU acceleration
+**Before moving library data**, quit the app and back up the data directory. Reopen it, select an empty destination and leave the app running until migration finishes. Keep the old data by default and check albums, tags and previews in the new library before removing anything. If you moved the originals, use [relinking](#library-sources-and-recovery).
 
-Use **Settings → Acceleration** to detect, enable, or disable DirectML. GPU acceleration applies mainly to image embedding and face recognition; restart the indexing task after changing it. Probe or runtime failures fall back to CPU.
+<a id="gpu-acceleration-1"></a>
+
+### Acceleration settings
+
+Use **Settings → GPU Acceleration** to detect, enable or disable DirectML. [Restart the indexing task](#gpu-acceleration) after changing this setting.
 
 ### Sequence detection
 
@@ -849,6 +828,8 @@ Use **Settings → Sequence Detection** to choose Strict, Balanced, Relaxed, or 
 Use **Settings → Wander** to configure idle time, photo interval, automatic activation, and content mode. Automatic Wander runs only while the app is visible, no dialog is open, and no background task is active.
 
 ### Software updates
+
+Before installing, read the [upgrade and backup steps](#upgrading-from-an-older-version).
 
 The header update control shows task status, download progress and recovery actions across pages. Interrupted downloads can resume, and update tasks can recover after restarting the app. Follow the prompts for insufficient disk space or damaged caches, then retry. Once downloaded, choose to install and restart.
 
@@ -868,8 +849,6 @@ Update checks and downloads contact GitHub using the Windows system proxy. If a 
 ### About
 
 About shows the version, license, author, and open-source dependencies. Third-party model licenses are listed in [THIRD_PARTY_MODEL_NOTICES.md](THIRD_PARTY_MODEL_NOTICES.md).
-
----
 
 ## Privacy, network, and diagnostics
 
@@ -895,8 +874,6 @@ When something goes wrong, open **Settings → Help & Diagnostics**:
 5. Export the ZIP, inspect it, and decide whether to attach it to a GitHub Issue.
 
 A diagnostic bundle may include the app version, Windows/hardware summary, feature state, and redacted recent logs. It does not automatically include photos, databases, EXIF, face/vector data, search terms, or cloud credentials. It leaves the device only when the user exports or submits it.
-
----
 
 ## Keyboard shortcuts
 
@@ -937,18 +914,23 @@ Press `?` to open the in-app shortcut help panel.
 
 ### Culling
 
-| Shortcut | PK / Duel | Curate |
-| --- | --- | --- |
-| `←` | Pick left | Reject |
-| `→` | Pick right | Keep |
-| `Space` / `↓` | Skip | Reject |
-| `D` | Draw | — |
-| `S` | — | Skip similar |
-| `Ctrl + Z` | Undo | Undo |
-| `+` / `-` | Zoom in/out | Zoom in/out |
-| `0` | Fit to screen | Fit to screen |
+| Shortcut | PK / Duel | Curate | Free comparison |
+| --- | --- | --- | --- |
+| `←` | Left wins | Reject | Previous candidate |
+| `→` | Right wins | Keep | Next candidate |
+| `Space` / `↓` | Skip | Reject | — |
+| `D` | Draw | — | — |
+| `S` | — | Confirm rejecting similar shots | — |
+| `Ctrl + Z` | Undo | Undo | — |
+| `+` / `-` | Zoom | Zoom | Zoom |
+| `0` | Fit to window | Fit to window | Fit to window |
+| `?` | Help | Help | Help |
 
-### Lightbox
+In [Free comparison](#free-comparison), choose **Keep this photo** to record a decision. Press `Esc` to return to the rankings.
+
+<a id="lightbox-1"></a>
+
+### Lightbox shortcuts
 
 | Shortcut | Action |
 | --- | --- |
@@ -961,9 +943,25 @@ Press `?` to open the in-app shortcut help panel.
 | `Shift + R` | Rotate 90° counter-clockwise |
 | `0` / `1` | Fit window / actual pixels |
 
----
-
 ## FAQ
+
+| Symptom | Check first |
+| --- | --- |
+| Installation or download fails | [Your package type](#upgrading-from-an-older-version) and [system proxy](#software-updates) |
+| The drive is offline or a folder moved | [Check the source and preview matches](#library-sources-and-recovery) |
+| A photo is missing from results | [Search scope](#why-are-there-no-search-results) and [match sources](#filter-by-match-source) |
+| AI analysis stopped | [Recover by error message](#what-should-i-do-if-an-ai-worker-cannot-process-photos) |
+| Existing videos are missing or won't play | [Rescanning, codecs and the system player](#import-and-play-videos) |
+| A GIF stays on its cover | [Hover requirements](#why-wont-a-gif-play-on-hover) |
+| Free comparison is unavailable | Select at least two visible photos in the [PK ranking](#free-comparison) |
+| A copy stopped or edits are missing | [Check the source, destination and XMP / ACR sidecars](#copy-originals-retry-and-add-to-the-library) |
+| You want to omit GPS coordinates | [Export JPEG copies and review included fields](#zip-export) |
+
+### Why won't a GIF play on hover?
+
+Check **Settings → App behavior → Play GIFs on hover**, confirm the original is online and check reduced motion settings. Scrolling, leaving the window or moving the pointer away stops playback.
+
+Hover previews require an identified multi-frame GIF up to 30 MiB. Each frame can be up to 4 million pixels, and the frame size in pixels multiplied by the frame count must be at most 100 million. For larger animations, try opening the GIF in the lightbox.
 
 ### Why are there no search results?
 
@@ -1007,21 +1005,24 @@ Typical causes are automatic updates, manual update checks, model recovery, user
 
 ### What should I do if an AI Worker cannot process photos?
 
-1. Open **Settings → Help & Diagnostics** and create a redacted bundle.
-2. Confirm that Visual C++ 2015–2022 x64 Redistributable is installed.
-3. Check whether antivirus software quarantined `.dll`, `.node`, or ONNX files.
-4. Re-detect the GPU and retry with GPU acceleration disabled if needed.
-5. If using the portable build, try a short path without special characters.
-6. Reinstall the latest stable release from GitHub Releases and inspect the diagnostic bundle before filing an Issue.
+You can still browse and organize the library when analysis stops. Check the message, address the cause and retry manually.
+
+| Message | What to try |
+| --- | --- |
+| AI components failed to load | Check the installation, the Visual C++ 2015–2022 x64 Redistributable and antivirus quarantine logs. If needed, reinstall from the stable release. |
+| Insufficient available memory | Close memory-intensive apps and try again. |
+| Analysis process stopped unexpectedly | Retry later. If it recurs, detect the GPU again and retry with GPU acceleration disabled. |
+| A few images failed to decode | Check that the originals are readable and RAW files have usable previews. Successful results are retained. |
+
+If the issue persists, [export a diagnostic bundle](#create-a-diagnostic-bundle) under **Settings → Help & Diagnostics**. Follow the [rebuild instructions](#index-upgrades-and-rebuilding) if the app specifically reports an incompatible index.
 
 ### How do I report a problem?
 
 Use **Settings → Help & Diagnostics**, inspect the redacted bundle, and submit it through [GitHub Issues](https://github.com/Uyoung666/ai-image-manager/issues). Do not publish cloud passwords, access keys, private photos, or GPS data in Issues, screenshots, or logs.
 
----
-
 ## Links
 
+- [Back to contents](#contents) · [English README](README.en.md)
 - [Project](https://github.com/Uyoung666/ai-image-manager)
 - [Releases and downloads](https://github.com/Uyoung666/ai-image-manager/releases)
 - [中文使用指南](GUIDE.md)

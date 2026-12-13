@@ -1,304 +1,133 @@
 <div align="center">
 
-<img src="assets/icons/icon-256.png" alt="AI Image Manager icon" width="96" height="96">
+# <img src="assets/icons/icon-256.png" alt="" width="40" height="40" align="middle"> AI Image Manager
 
-<h1>AI Image Manager</h1>
-
-**Find every photo more easily.**
-
-A local-first AI photo manager for Windows, with natural-language search, smart organization, and professional photo culling.
+**Find the photos you remember.**<br>
+A local-first AI photo manager for Windows. Describe a scene to find a photo, browse videos and GIFs in your existing folders, and pick your best shots.
 
 [简体中文](README.md) · **English**
 
-[![Release](https://img.shields.io/github/v/release/Uyoung666/ai-image-manager?style=flat-square)](https://github.com/Uyoung666/ai-image-manager/releases/latest)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?style=flat-square&logo=windows11&logoColor=white)](#system-requirements)
-[![License](https://img.shields.io/github/license/Uyoung666/ai-image-manager?style=flat-square)](LICENSE)
+[![Stable release](https://img.shields.io/github/v/release/Uyoung666/ai-image-manager?style=flat-square&label=Release)](https://github.com/Uyoung666/ai-image-manager/releases/latest)
+[![Windows 10 / 11 x64](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?style=flat-square)](#system-requirements)
+[![MIT License](https://img.shields.io/badge/License-MIT-7357D9?style=flat-square)](LICENSE)
 
-[**Download latest stable release**](https://github.com/Uyoung666/ai-image-manager/releases/latest) · [Website](https://ai-image-manager.uyoungvision.cn) · [User Guide](GUIDE.en.md) · [Features](#main-capabilities)
+[**Download for Windows**](https://github.com/Uyoung666/ai-image-manager/releases/latest) · [User guide](GUIDE.en.md) · [Demos](#main-capabilities) · [Release notes](https://github.com/Uyoung666/ai-image-manager/releases) · [Report an issue](https://github.com/Uyoung666/ai-image-manager/issues)
+
+[![Home screen with search presets, quick dates, monthly suggestions and recent searches above the photo grid](assets/readme/v2.3.0/explore-en.webp)](assets/readme/v2.3.0/explore-en.webp)
+
+<sub>Open the search box to revisit a saved search, a month in your library or a recent query. Click the screenshot to enlarge it.</sub>
 
 </div>
 
-<p align="center">
-  <a href="assets/readme/screenshot-en-2026-10-30.png">
-    <img src="assets/readme/hero-en.webp" alt="AI Image Manager English interface: search presets, library exploration, recent searches, and the photo grid" width="100%">
-  </a>
-  <br>
-  <sub>User-provided interface screenshot, October 30, 2026. Click to view the original screenshot.</sub>
-</p>
+## Why AI Image Manager?
 
----
+- **Keep your folders.** Add a folder and browse the originals where they are. The library database, thumbnails and AI index live in a separate data directory.
+- **Search on your own PC.** English and Chinese search, image similarity and face grouping run locally. Release builds include the models. Use your CPU or enable DirectML on a compatible GPU.
+- **Start with a memory card.** Cull a shoot directly from a folder or external drive. Add just the photos you want to keep to your library later.
 
-AI Image Manager is designed for photographers, creators, designers, and anyone with a long-lived photo library on Windows. The workflow is built around your existing folders: index them in place, find photos with natural language, visual similarity, metadata, or folders, then organize, curate, analyze, export, or share them.
-
-## Latest stable release v2.2.12
-
-v2.2.12 adds immersive fullscreen viewing and improves HEIC previews, search controls, and the ASCII Ocean theme. [Read the release notes](https://github.com/Uyoung666/ai-image-manager/releases/tag/v2.2.12)
-
-- Double-click a photo and choose **Fullscreen** in the lightbox toolbar for immersive viewing. The lightbox keeps your viewing position when zooming or switching to a sharper image.
-- The app can reuse an existing HEIC preview when you reopen a photo and show more detail once the full image loads.
-- Search presets are easier to browse. Click empty toolbar space to close the EXIF filters. Hover highlighting clears when the pointer leaves search history.
-- ASCII Ocean toolbars align correctly. Move the pointer over exposed ocean background to create ripples, or click to make a wider splash.
-
-### Upgrading
-
-Quit the app and back up its data directory first. The app migrates an existing library database as needed when it opens. You can normally keep using the existing AI index.
-
-Setup and MSI installations with the updater enabled can check for stable releases under **Settings → Software Update**. v2.2.4 and v2.2.5 require one manual upgrade because of a download redirect issue. Upgrade ZIP builds and MSI installations with the updater disabled manually. Keep your installation method and app data directory when upgrading manually. See [upgrade and backup instructions](GUIDE.en.md#upgrading-from-an-older-version).
-
-### Interface languages
-
-Chinese and English are built in. For Japanese, download the matching official `.aim-plugin`, import it under **Settings → Plugins**, confirm installation and select **日本語**. Installing the pack does not automatically change the current language.
-
-## Product principles
-
-- **Local-first**: photos, thumbnails, EXIF, AI vectors, and face features are processed and stored on your computer by default.
-- **In-place indexing**: the app reads folders you choose and does not require copying or migrating your original photos.
-- **Network by intent**: automatic updates contact the update service; WebDAV/S3 and diagnostic submission create the corresponding network activity only when enabled or initiated by the user.
-- **Designed for real libraries**: incremental indexing, a virtualized gallery, and isolated AI workers support libraries that keep growing.
-- **One photography workflow**: browsing, culling, people management, duplicate review, EXIF analysis, export, and sharing live in one desktop app.
-
-## Quick start
-
-### Download and install
-
-Download the latest stable release from [GitHub Releases](https://github.com/Uyoung666/ai-image-manager/releases/latest):
-
-- **One-click installer (`Setup.exe`)**: recommended for most users. It installs for the current Windows user without a wizard and supports in-app updates.
-- **Custom-location installer (`.msi`)**: provides a wizard and lets you choose a location on another drive. It installs system-wide, requires administrator access and enables in-app auto-updates by default.
-- **Portable build (`.zip`)**: extract and run without installing into the system installation directory.
-
-`Setup.exe` and `.msi` are alternative installation methods; do not install both on the same computer. Existing `Setup.exe` users should keep using in-app updates and do not need to migrate to MSI. The program installation directory contains the application itself, while the application data directory selected on first launch stores the database, thumbnails, vector index, and local models.
-
-Setup and MSI installations with the updater enabled receive new GitHub versions through in-app updates. Clients only see a formally published GitHub Release with a valid SemVer tag that is neither a draft nor a prerelease; an ordinary code push or a Release that remains in Draft does not trigger an update. Every Windows Release must include `RELEASES`, `*-full.nupkg`, and `*Setup.exe`, and the publishing workflow validates that payload automatically.
-
-If an earlier MSI was installed while its Auto Update feature showed a red X, install the corrected MSI over it once. From that installation onward, the app can detect, download, and apply future versions automatically.
-
-### Automatic update network and migration
-
-Starting with the v2.2.1 formal release, GitHub Releases is the only long-term source for installers and in-app updates. The updater contacts `api.github.com`, `github.com`, and the GitHub attachment download domains. Windows system proxy settings must allow those hosts; a browser extension proxy is not automatically inherited by the updater. If a check fails, review the system proxy, retry, or use the fixed-version GitHub manual download link in Settings.
-
-Setup and MSI builds with the updater enabled support in-app updates. An MSI with its updater disabled and the ZIP build require manual upgrades. Close the app, run the target Setup or MSI, or extract the ZIP into a new directory; the application data directory remains in place, so photos, databases, thumbnails, vector indexes, and local models are preserved. Only formal GitHub Releases are considered; drafts and prereleases are ignored by automatic checks.
-
-If an older client still uses the COS update address and cannot check for or download updates, download the matching installer from GitHub Releases. Install it over the existing copy and keep using the existing app data directory.
-
-On first launch, the setup flow helps you:
-
-1. Choose the application data directory for the database, thumbnails, vector index, and local models.
-2. Detect and optionally enable DirectML GPU acceleration.
-3. Select Chinese or English as the interface language.
-
-The release package includes the model assets required by the current version, so a normal installation does not need an extra model download on first use. If model files are missing or fail verification, the app may offer to retrieve them; that recovery action requires network access.
-
-### Import your first folder
-
-1. Click **Add Folder** on the home page, or drop a photo folder into the app window.
-2. Let the background queue scan files, create thumbnails, and read EXIF metadata. You can continue browsing existing photos while the queue runs.
-3. Watch **AI Smart Index** in the sidebar. Semantic search, image search, visual duplicate detection, and some AI tagging features require their corresponding index to be ready.
-
-For detailed workflows, shortcuts, and troubleshooting, read the [User Guide](GUIDE.en.md).
-
-To cull before importing, open **Import-free culling**, choose a folder and start Curate or PK. If the source is already watched by the library, existing import and AI settings still apply.
-
-## System requirements
-
-| Component | Requirement |
-| --- | --- |
-| Operating system | Windows 10 or 11, 64-bit |
-| Processor | x64 processor |
-| Memory | 8 GB recommended; 16 GB or more for large libraries |
-| Storage | SSD recommended, with room for thumbnails, database, vector index, and models |
-| GPU | Optional; DirectML-capable NVIDIA, AMD, or Intel GPU can accelerate some AI tasks, with CPU fallback |
-| Runtime | Visual C++ 2015–2022 x64 Redistributable may be required if an AI Worker or native dependency fails to start |
-
-Actual performance depends on image format, resolution, library storage, system load, CPU, GPU, and memory.
+> **[New in v2.3.0](https://github.com/Uyoung666/ai-image-manager/releases/tag/v2.3.0)** · Import videos, preview GIFs on hover and compare ranked photos side by side. After upgrading, right-click an existing folder and choose **Rescan this folder** to pick up its videos. [Upgrade and backup guide](GUIDE.en.md#upgrading-from-an-older-version)
 
 ## Main capabilities
 
-### 1. AI search and global search
+The demos below use the Chinese interface. The linked guide gives the English control names.
 
-- Natural-language semantic search in Chinese and English, such as “去年秋天的红叶” or “sunset by the beach”.
-- Image search: choose a reference image and find visually similar photos.
-- Filename wildcard matching, such as `IMG_*.jpg`, `*2025*`, and `DSC_00??.ARW`.
-- Combined filters for date, camera, lens, focal length, aperture, ISO, format, and tags.
-- Press `Ctrl+K` for global search across photos, tags, albums, people, settings, and navigation.
-- If AI is unavailable or indexing is incomplete, filename, tag, people, and metadata search remain available; semantic results require the relevant index.
+### Find a scene without knowing the filename
 
-### 2. Browsing and photo management
+Try **sunset by the sea** or **a fox in the snow**. If you already have a photo with the composition you want, drag it into the search bar to find similar shots.
 
-- Virtualized masonry gallery, timeline grouping, and a tree of your real folders.
-- Single selection, multi-selection, range selection, marquee selection, favorites, and scroll restoration.
-- Press `Space` for quick preview. Double-click to open the lightbox with immersive fullscreen, slideshow, zoom, pan, rotation, and thumbnail navigation.
-- A detail panel for file information, EXIF, tags, location, and the original path.
-- Folder appearance settings for colors and icons inside the app; they do not modify real folders on disk.
-- Soft deletion and a 30-day trash with restore, cleanup, and Windows system recycle-bin handling.
+Looking for one frame from a whole trip? Start with a description, then narrow the results by date, camera or lens. Switch between **Tag matches** and **Semantic matches** to see how a photo matched your query.
 
-| Quick preview | Photo details |
-| :---: | :---: |
-| ![Quick preview](screenshots/v2.0.0/quick-preview.png) | ![EXIF details](screenshots/v2.0.0/photo-detail.png) |
+[Search and filters](GUIDE.en.md#search) · [Filter by match source](GUIDE.en.md#filter-by-match-source) · [Presets and exploration](GUIDE.en.md#search-presets-and-gallery-exploration)
 
-### 3. AI indexing, tags, and people
+### Photos, videos and GIFs in one library
 
-- Local image embeddings for semantic search and visual similarity.
-- Pause, resume, and incremental processing for newly added photos.
-- Manual tags, nested tag hierarchies, and AI tag suggestions.
-- Local face detection and feature extraction with identity clustering, naming, merging, hiding, splitting, and reclustering.
-- DirectML can accelerate image embedding and face recognition. The app falls back to CPU when probing or runtime execution fails.
+Check a video's duration in the grid, then select it to see its resolution, frame rate and codecs. Hover over a GIF to play it, or open it to pause and scrub through the animation.
 
-| People management | AI indexing and duplicates |
-| :---: | :---: |
-| ![People](screenshots/v2.0.0/people.png) | ![Duplicate detection](screenshots/v2.0.0/duplicates.png) |
+[![A 4K clip selected next to GIFs with duration badges. The details panel shows the video and audio codecs.](assets/readme/v2.3.0/library.webp)](assets/readme/v2.3.0/library.webp)
 
-### 4. Albums, sequences, and Wander
+**Find GIFs by what happens in them.** Local AI analyzes multiple frames of an animation. Videos support browsing and playback but are excluded from image analysis.
 
-- Regular albums for manual organization, removal, and cover selection.
-- Smart albums that match rules for dates, camera, lens, tags, focal length, aperture, ISO, and format.
-- Sequence detection for burst photography and timelapse sets, with strict, balanced, relaxed, and custom presets.
-- Sequence management with frame browsing, playback, representative-photo selection, reordering, and splitting.
-- Wander for manual or idle-time rediscovery through time capsules, themes, and overlooked-library selections; save a Wander round as an album.
+<p align="center">
+  <a href="assets/readme/v2.3.0/gif-hover.mp4"><img src="assets/readme/v2.3.0/gif-hover.webp" width="480" alt="Open the demo of a storm GIF playing under the pointer and returning to its cover when the pointer leaves"></a>
+  <br>
+  <a href="assets/readme/v2.3.0/gif-hover.mp4">▶ Preview a GIF on hover · 9 sec · MP4</a>
+</p>
 
-### 5. Professional photo culling
+[Import and play videos](GUIDE.en.md#import-and-play-videos) · [Play and export GIFs](GUIDE.en.md#animated-gifs) · [Media support](GUIDE.en.md#media-capabilities)
 
-- **Duel / PK mode**: compare two photos and build a ranking with Elo scoring.
-- **Curate mode**: review photos one by one and mark them keep, reject, or skip similar photos.
-- Quick, Standard, and Fine PK strategies, synchronized zoom, EXIF overlays, undo, and fatigue reminders.
-- Results with rankings, Top-N marking, multi-selection, album actions, export, and trash actions.
+### Pick the best frame from a burst
 
-| PK comparison | Curate mode | Ranked results |
-| :---: | :---: | :---: |
-| ![PK comparison](screenshots/v2.0.0/culling-pk.png) | ![Curate mode](screenshots/v2.0.0/culling-curate.png) | ![Culling results](screenshots/v2.0.0/culling-export.png) |
+Review photos one at a time, then rank the shortlist in head-to-head comparisons. Still torn between the top shots? Select two or more ranked photos and open **Free comparison**.
 
-Import-free culling starts directly from a folder without adding library watchers or starting library AI. Cached previews support offline review; copying originals requires the source. Folder projects and library sessions support archiving and restoration. See the [guide](GUIDE.en.md#import-free-culling).
+[![A fox in the snow stays on the left as the photographer cycles through candidates on the right, then chooses a new reference](assets/readme/v2.3.0/free-comparison.gif)](assets/readme/v2.3.0/free-comparison.mp4)
 
-### 6. Duplicate review and photo analytics
+[▶ Watch the full demo · Switch candidates and change the reference · 13 sec · MP4](assets/readme/v2.3.0/free-comparison.mp4)
 
-- Detect groups that are byte-for-byte identical, visually identical, or visually similar.
-- Combine file hashes, perceptual hashes, and visual similarity for candidate grouping. Visual similarity is not proof of a duplicate; review before cleanup.
-- Keeper selection, ignored groups, and batch cleanup protected by the 30-day trash.
-- Dashboard views for overview, gear, exposure, technique, time, places, and color.
-- Drill down from charts to matching photos, with all-time, current-year, last-12-month, and custom date ranges.
+Pin a reference on the left and use the arrow keys to change the candidate on the right. When you find a pose you prefer, choose **Set as reference** to compare it with the rest. Only **Keep this photo** records a keep decision here.
 
-![Analytics dashboard](screenshots/v2.0.0/dashboard-1.png)
+Which of two similarly framed portraits has sharper eyes? Link the views in PK and zoom in. Drag one photo and the other follows, so you can compare focus and expression side by side.
 
-### 7. Batch processing, export, and sharing
+[![Two portraits zoom in together in PK. Dragging one photo pans both views to compare the eyes.](assets/readme/v2.3.0/linked-zoom.webp)](assets/readme/v2.3.0/linked-zoom.mp4)
 
-- Batch favorites, album actions, renaming, format conversion, resizing, and watermarks.
-- Export originals or compressed versions as ZIP archives; compressed export supports quality and maximum-width settings.
-- Generate a single-file HTML gallery with thumbnails, EXIF metadata, and tags.
-- Text or image watermarks with nine anchor positions, opacity, font/image scale, and preview.
-- Optional system tray, launch at login, global shortcuts, and Windows Send To integration.
+[▶ Watch the full demo · Compare portraits with linked zoom and pan · 22 sec · MP4](assets/readme/v2.3.0/linked-zoom.mp4)
 
-### 8. Cloud storage and sharing
+Hand off your picks with their XMP and ACR sidecars, or export watermarked JPEG copies.
 
-Supported user-configured providers:
+[Import-free culling](GUIDE.en.md#import-free-culling) · [Free comparison](GUIDE.en.md#free-comparison) · [Copy originals and edits](GUIDE.en.md#copy-originals-retry-and-add-to-the-library) · [Export and share](GUIDE.en.md#export-sharing-and-watermarks)
 
-- **WebDAV**: suitable for Nutstore and other compatible WebDAV services.
-- **Amazon S3 / S3-compatible storage**: requires endpoint, bucket, access key, secret key, and related settings.
+### See how you shoot
 
-Cloud configuration does not upload photos automatically. Data is sent to the selected provider only after the user configures it and explicitly uploads photos or publishes a share page. Availability, permissions, and privacy terms are controlled by the provider.
+Which lens do you reach for most? When do you shoot the most? Pick a date range in the dashboard to explore gear, exposure, locations and colors. Click an interactive chart entry to open the photos behind it.
 
-## v2.0.0 interface gallery
+[![Dashboard showing shooting activity by year, metadata coverage and camera usage](assets/readme/v2.3.0/dashboard.webp)](assets/readme/v2.3.0/dashboard.webp)
 
-These screenshots come from the v2.0.0 tested interface and cover preview, sequences, albums, settings, culling, and dashboard workflows.
+[Read the charts and check metadata coverage](GUIDE.en.md#dashboard)
 
-| Lightbox | Face review |
-| :---: | :---: |
-| ![Lightbox](screenshots/v2.0.0/lightbox.png) | ![Face review](screenshots/v2.0.0/face-review.png) |
+### More to explore
 
-| Sequences and sequence details | Smart albums |
-| :---: | :---: |
-| ![Sequences and sequence details](screenshots/v2.0.0/sequences.png) | ![Smart albums](screenshots/v2.0.0/smart-albums.png) |
-
-| Keyboard shortcuts | Settings |
-| :---: | :---: |
-| ![Keyboard shortcuts](screenshots/v2.0.0/keyboard-shortcuts.png) | ![Settings](screenshots/v2.0.0/settings.png) |
-
-| Culling workspace | Analytics dashboard (2) |
-| :---: | :---: |
-| ![Culling workspace](screenshots/v2.0.0/culling-overview.png) | ![Analytics dashboard (2)](screenshots/v2.0.0/dashboard-2.png) |
-
-![Analytics dashboard (3)](screenshots/v2.0.0/dashboard-3.png)
-
-## Supported image formats
-
-| Category | Formats |
+| Task | User guide |
 | --- | --- |
-| Common formats | JPG, JPEG, PNG, WebP, AVIF, TIFF, TIF, HEIC, HEIF, GIF, BMP, ICO |
-| Camera RAW | CR2, CR3, NEF, NRW, ARW, SRF, SR2, DNG, ORF, RW2, RAF, PEF, RWL, 3FR, RAW |
+| Organize your collection | [Tags](GUIDE.en.md#tag-management) · [People](GUIDE.en.md#people-management) · [Smart albums](GUIDE.en.md#albums-and-smart-albums) · [Duplicates](GUIDE.en.md#duplicate-detection) |
+| Revisit your photos | [Lightbox](GUIDE.en.md#lightbox) · [Bursts and time-lapses](GUIDE.en.md#sequence-management) · [Wander](GUIDE.en.md#wander) |
+| Manage files | [Batch rename and convert](GUIDE.en.md#batch-operations) · [Relink folders](GUIDE.en.md#library-sources-and-recovery) · [Trash](GUIDE.en.md#trash) |
+| Customize and share | [Themes and languages](GUIDE.en.md#plugins) · [Watermarks](GUIDE.en.md#watermarks) · [WebDAV and S3](GUIDE.en.md#cloud-storage) · [Shortcuts](GUIDE.en.md#keyboard-shortcuts) |
 
-The indexer accepts 27 extensions. RAW thumbnails, previews, and AI analysis primarily use embedded JPEG previews read with ExifTool. RAW files without a usable embedded preview may have limited support.
+## Quick start
 
-## Performance reference
+Choose one Windows x64 package under **Assets** on [GitHub Releases](https://github.com/Uyoung666/ai-image-manager/releases/latest).
 
-These measurements come from an earlier version and are rounded to whole seconds:
+| File | Choose it for | Updates |
+| --- | --- | --- |
+| **`*Setup.exe`** | Recommended one-click install for the current user | In the app |
+| `.msi` | Custom install location, requires administrator access | In the app unless the updater is disabled |
+| `.zip` | Running without installation | Extract each update into a new folder |
 
-| Workload | Import | AI embedding | Total |
-| ---: | ---: | ---: | ---: |
-| 1,000 photos | 30 seconds | 32 seconds | **62 seconds** |
-| 10,000 JPG photos in one day | about 340 seconds (5m 40s) | about 746 seconds (12m 26s) | **about 1,086 seconds (18m 06s)** |
+1. Launch the app, choose a data directory and confirm GPU and language preferences.
+2. Click **Add Folder** and try a small folder first. Start browsing as thumbnails appear.
+3. Check **AI Smart Index** in the sidebar. Once your photos are indexed, describe a scene in the search bar.
 
-The one-day 10,000-photo run included import, thumbnail/EXIF/hash preparation, and SigLIP embedding; derived test data was removed afterward. Timing varies with hardware, library contents, and image format.
+Avoid installing Setup and MSI together. English and Chinese are built in. For Japanese, download the matching official `.aim-plugin` language pack.
 
-## How the app handles your data
+[First run](GUIDE.en.md#quick-start) · [Upgrades and backups](GUIDE.en.md#upgrading-from-an-older-version) · [Troubleshooting](GUIDE.en.md#faq)
 
-```text
-Folders you choose
-        │
-        ├─ Scan and watch ───► SQLite / EXIF / file state
-        ├─ Thumbnails ───────► Local cache / gallery / lightbox
-        └─ AI Workers ───────► SigLIP vectors / face features / AI tags
-                                      │
-                                      └─► Semantic search, image search,
-                                          people clustering, duplicate review
+## System requirements
 
-Derived data lives in the application data directory; original photos remain in your folders.
-```
-
-Original photos stay in the locations you choose. The app retains library records and organization if a source goes offline, moves, or loses a file. Use **Settings → Library sources** to check, relink, or review the impact before removing a missing record. The app data directory holds the database, thumbnails, vector index, models, and logs.
+- **Windows 10 / 11 x64**. We recommend 8 GB of RAM, 16 GB or more for large collections, and an SSD for the library data.
+- **Optional GPU**. DirectML can accelerate some AI tasks on compatible NVIDIA, AMD and Intel hardware.
+- **Media**. The app recognizes 27 image extensions including JPEG, PNG, HEIC, GIF and camera RAW, plus MP4, MOV, M4V, WebM, MKV and AVI. RAW previews depend on embedded JPEGs. Video playback depends on the codec. [Full list and limitations](GUIDE.en.md#file-formats)
 
 ## Privacy, network, and diagnostics
 
-- Photo indexing, thumbnail generation, EXIF reading, vector computation, face features, and search processing run locally by default.
-- The app does not automatically upload photo content. Photos, databases, EXIF, face/vector data, and search terms are not included in diagnostic bundles.
-- When automatic updates are enabled, the app contacts the update service to check for and download releases. Configure automatic updates, reminders, and proxy settings under **Settings → Software Update**.
-- When WebDAV/S3 is configured and an upload or share action is initiated, the corresponding data is sent to the selected service.
-- **Settings → Help & Diagnostics** creates a strictly redacted diagnostic bundle locally. It is not uploaded automatically; it leaves the device only if the user exports it or attaches it to an Issue. Native crash dumps are off by default.
+The app never uploads your photos automatically. Update checks and model recovery may use the network. With WebDAV or S3, you choose when to upload files or publish a gallery. Originals may contain GPS coordinates. Review the export options and selected fields before sharing.
 
-For connected cloud storage and update downloads, see the relevant service’s privacy policy.
-
-## Bundled AI models and licenses
-
-The release package includes the model assets required by the current version. See [THIRD_PARTY_MODEL_NOTICES.md](THIRD_PARTY_MODEL_NOTICES.md) and [`licenses/`](licenses) for full notices. All of the following models run locally and have separate responsibilities:
-
-| Model | Main capabilities | Explicit boundary | License |
-| --- | --- | --- | --- |
-| **SigLIP Base Patch16-224** | Image and text embeddings in one 768-dimensional, L2-normalized vector space; text-to-image search, image-to-image search, AI tag suggestions, visual duplicate detection, and similar-candidate grouping | Not for image generation, photo editing, OCR, or face recognition | Apache License 2.0 |
-| **OPUS-MT Chinese to English** | Translates Chinese search queries to English locally so they can enter the SigLIP text-embedding flow | Does not generate images or extract image/face features, and is not a general-purpose translation service | CC BY 4.0 |
-| **YuNet** | Local face detection and five-point facial-landmark localization; outputs face boxes and locations for the people workflow | Does not identify people and does not provide general image embeddings or semantic search | MIT License |
-| **SFace** | Local 128-dimensional face embeddings for face similarity, people clustering, and people management | Does not detect faces and does not provide general image embeddings or text-to-image search | Apache License 2.0 |
-
-### Current standard model capabilities
-
-The current standard embedding adapter is `siglip-v1-base-patch16-224` (SigLIP Base Patch16-224):
-
-- Provides both image and text embeddings in one 768-dimensional, L2-normalized vector space.
-- Supports Chinese and English semantic search, or text-to-image search.
-- Supports image-to-image search and visual-similarity ranking.
-- Provides the image/label similarity used for AI tag suggestions.
-- Supports visual duplicate detection and visually similar candidate groups.
-- Uses updated image preprocessing and the `siglip-v2-bicubic-pending` threshold profile. Semantic retrieval policies have dedicated regression coverage; tag and visual duplicate thresholds remain under further validation.
-
-Before entering the text-to-image flow, Chinese queries may be translated to English locally by OPUS-MT; people-related capabilities are handled separately by YuNet (detection and landmarks) and SFace (face features). Model output supports similarity, retrieval, and assisted organization; it is not an absolute judgment about photo content.
+[Data handling and diagnostics](GUIDE.en.md#privacy-network-and-diagnostics) · [Model notices](THIRD_PARTY_MODEL_NOTICES.md) · [Dependency notices](THIRD_PARTY_NOTICES.md)
 
 ## Local development
 
-### Prerequisites
+<details>
+<summary>Build environment, architecture and commands</summary>
 
-- Windows 10 or 11
-- [Node.js 22](https://nodejs.org/)
-- npm
-- A Windows C++ build environment for native dependencies such as `better-sqlite3`, LanceDB, Sharp, and ONNX Runtime
-
-### Run the project
+Use Windows x64, Node.js 22, npm and the Windows C++ build tools. `npm ci` rebuilds native modules for Electron.
 
 ```bash
 git clone https://github.com/Uyoung666/ai-image-manager.git
@@ -307,56 +136,20 @@ npm ci
 npm run dev
 ```
 
-`npm run dev` and `npm start` use a sibling folder named `<checkout-name>-dev-data`. The first launch initializes an empty library, and later launches reuse it. Set `AI_IMAGE_MANAGER_USER_DATA_DIR` before launch to override the location.
+Development builds use `<project-folder-name>-dev-data` next to the project. Set `AI_IMAGE_MANAGER_USER_DATA_DIR` to use a separate test directory. Prepare local models separately. See the [model inventory and licenses](THIRD_PARTY_MODEL_NOTICES.md).
 
-Under **Settings → Storage → Data Directory**, create an empty library, open an existing library folder, or migrate the current library to an empty folder. Migration keeps the previous library by default. If you choose cleanup, it starts after the destination library is ready. Original photos stay in place.
-
-`npm ci` rebuilds Electron native modules. Prepare development model files according to the project instructions; release builds stage only the assets listed in the approved model manifest.
-
-### Commands
-
-| Command | Purpose |
+| Component | Technology |
 | --- | --- |
-| `npm run dev` | Start the Electron + Vite development environment |
-| `npm test` | Run Vitest tests |
-| `npm run test:e2e` | Run Playwright E2E tests |
-| `npm run check` | Run formatting and lint checks |
-| `npm run make` | Build Windows distribution packages |
-| `npm run db:generate` | Generate a Drizzle migration |
-| `npm run db:migrate` | Apply database migrations |
+| Desktop and UI | Electron, React, TypeScript, TanStack, Tailwind CSS |
+| Indexing and media | SQLite, Drizzle, LanceDB, Sharp, ExifTool |
+| Local inference | ONNX Runtime, DirectML, SigLIP, OPUS-MT, YuNet, SFace |
 
-## Technical architecture
+Run `npm test` for Vitest, `npm run check` for formatting and lint, `npm run test:e2e` for Playwright or `npm run make` to build Windows packages.
 
-| Layer | Main technologies |
-| --- | --- |
-| Desktop runtime | Electron 41, Electron Forge |
-| Renderer | React 19, TypeScript, TanStack Router / Query |
-| UI | Tailwind CSS 4, Radix UI, shadcn/ui |
-| Data and indexes | SQLite, better-sqlite3, Drizzle ORM, LanceDB |
-| Images and metadata | Sharp, ExifTool, exifr |
-| AI inference | Transformers.js, ONNX Runtime, DirectML |
-| Engineering and testing | Vite, Vitest, Playwright, Biome / Ultracite |
+[Documentation maintenance checklist (Chinese)](assets/readme/MAINTENANCE.md)
 
-Key directories:
+</details>
 
-```text
-src/routes/       React pages and routes
-src/components/   Reusable UI components
-src/actions/      Renderer-side IPC wrappers
-src/ipc/          Typed IPC routes and handlers
-src/services/     Indexing, thumbnails, AI, people, cloud, and related services
-src/db/           Database schema and access layer
-src/tests/        Unit, integration, and E2E tests
-```
+[Report an issue or suggest a feature](https://github.com/Uyoung666/ai-image-manager/issues). For pull requests, explain the change and how you tested it. Include a redacted screenshot for interface changes. You can also [build a theme plugin](docs/plugin-development.en.md).
 
-## Documentation
-
-- [中文使用指南](GUIDE.md)
-- [English User Guide](GUIDE.en.md)
-- [中文 README](README.md)
-- [Third-party model notices](THIRD_PARTY_MODEL_NOTICES.md)
-- [Releases and downloads](https://github.com/Uyoung666/ai-image-manager/releases)
-
-## License
-
-This project is released under the [MIT License](LICENSE). Third-party models and dependencies retain their own licenses; read [THIRD_PARTY_MODEL_NOTICES.md](THIRD_PARTY_MODEL_NOTICES.md) and the notices in [`licenses/`](licenses).
+[Website](https://ai-image-manager.uyoungvision.cn) · [MIT License](LICENSE) · [Third-party licenses](licenses)

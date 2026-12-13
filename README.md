@@ -1,303 +1,131 @@
 <div align="center">
 
-<img src="assets/icons/icon-256.png" alt="AI Image Manager 图标" width="96" height="96">
+# <img src="assets/icons/icon-256.png" alt="" width="40" height="40" align="middle"> AI Image Manager
 
-<h1>AI Image Manager</h1>
-
-**让每一张照片，都更容易被找到。**
-
-面向 Windows 的本地优先 AI 照片管理工具，支持自然语言搜索、智能整理与专业选片。
+**让每一张照片，都更容易被找到。**<br>
+面向 Windows 的本地 AI 图库。用一句话找照片，浏览视频和 GIF，从一组连拍中挑出最喜欢的一张。
 
 **简体中文** · [English](README.en.md)
 
-[![Release](https://img.shields.io/github/v/release/Uyoung666/ai-image-manager?style=flat-square)](https://github.com/Uyoung666/ai-image-manager/releases/latest)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?style=flat-square&logo=windows11&logoColor=white)](#系统要求)
-[![License](https://img.shields.io/github/license/Uyoung666/ai-image-manager?style=flat-square)](LICENSE)
+[![正式版](https://img.shields.io/github/v/release/Uyoung666/ai-image-manager?style=flat-square&label=Release)](https://github.com/Uyoung666/ai-image-manager/releases/latest)
+[![Windows 10 / 11 x64](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?style=flat-square)](#系统要求)
+[![MIT 许可证](https://img.shields.io/badge/License-MIT-7357D9?style=flat-square)](LICENSE)
 
-[**下载最新正式版**](https://github.com/Uyoung666/ai-image-manager/releases/latest) · [官方网站](https://ai-image-manager.uyoungvision.cn) · [使用指南](GUIDE.md) · [主要功能](#主要功能)
+[**下载 Windows 正式版**](https://github.com/Uyoung666/ai-image-manager/releases/latest)　·　[使用指南](GUIDE.md)　·　[功能演示](#主要功能)　·　[更新日志](https://github.com/Uyoung666/ai-image-manager/releases)　·　[反馈问题](https://github.com/Uyoung666/ai-image-manager/issues)
+
+[![中文主界面，搜索框下展开搜索预设、快捷时间、图库探索和最近搜索，背景为照片网格](assets/readme/v2.3.0/explore-zh.webp)](assets/readme/v2.3.0/explore-zh.webp)
+
+<sub>点开搜索框，从常用预设、某个月份或最近的一次搜索继续浏览。点击图片可放大。</sub>
 
 </div>
 
-<p align="center">
-  <a href="assets/readme/screenshot-zh-2026-10-30.png">
-    <img src="assets/readme/hero-zh.webp" alt="AI Image Manager 中文界面：搜索预设、图库探索、最近搜索与照片网格" width="100%">
-  </a>
-  <br>
-  <sub>用户提供的界面截图，2026-10-30。点击查看原始截图。</sub>
-</p>
+## 为什么选择 AI Image Manager
 
----
+- **不用搬动原片。** 添加已有文件夹就能开始浏览。缩略图、图库数据库和 AI 索引单独保存，原来的目录结构保持不变。
+- **用自己的电脑找图。** 中文和英文搜索、相似图片检索、人物分组都在本机运行。正式版附带模型，CPU 即可使用，也可启用 DirectML 加速。
+- **可以只选片。** 接上存储卡或移动硬盘，直接从目录开始甄选。需要长期整理时，再把选中的照片加入图库。
 
-本项目面向摄影师、内容创作者、设计师和拥有长期照片库的 Windows 用户，提供一套围绕本地文件夹工作的照片管理流程：先就地索引，再通过自然语言、相似图片、元数据和文件夹结构找到照片，最后完成整理、选片、分析、导出或分享。
-
-## 最新正式版 v2.2.12
-
-v2.2.12 加入沉浸全屏看图，改善 HEIC 预览、搜索交互和字符海洋主题。[查看本版发布说明](https://github.com/Uyoung666/ai-image-manager/releases/tag/v2.2.12)
-
-- 双击照片打开灯箱，点击工具栏的 **全屏** 进入沉浸浏览。放大或切换到高清图时，灯箱会保留当前查看位置。
-- 重新打开 HEIC 照片时可复用已有预览，高清图加载完成后可继续查看细节。
-- 搜索预设更易浏览。点击工具栏空白处可收起 EXIF 筛选，鼠标移出搜索历史后清除悬停高亮。
-- ASCII Ocean（字符海洋）的工具栏已重新对齐。指针移过露出海洋背景的留白时会产生水纹，点击会激起更大的水波。
-
-### 从旧版本升级
-
-先退出应用并备份应用数据目录。首次打开已有图库时，应用会按需迁移数据库。常规升级可以继续使用现有 AI 索引。
-
-Setup 和启用更新器的 MSI 可在 **设置 → 软件更新** 检查正式版。v2.2.4、v2.2.5 的附件跳转故障需要手动升级一次。ZIP 和禁用更新器的 MSI 也通过手动方式升级。手动安装请沿用现有安装方式和数据目录，详见[升级与备份说明](GUIDE.md#从旧版本升级)。
-
-### 界面语言
-
-中文和英文内置提供。日语用户请下载与当前软件版本配套的官方 `.aim-plugin`，在“设置 → 插件”中导入，确认安装后选择“日本語”。安装语言包不会自动切换当前语言。
-
-## 核心理念
-
-- **本地优先**：照片、缩略图、EXIF、AI 向量和人物特征默认在本机处理和保存。
-- **就地索引**：应用读取你选择的照片文件夹，不要求先复制或迁移原始照片。
-- **按需联网**：自动更新会访问更新服务；WebDAV/S3 和诊断提交只有在用户主动启用或执行时才会产生相应网络访问。
-- **面向真实图库**：增量索引、虚拟化照片网格和独立 AI Worker 适合持续增长的本地图库。
-- **摄影工作流集中**：浏览、筛选、人物整理、重复检测、专业选片、EXIF 分析和导出分享在同一个桌面应用中完成。
-
-## 快速开始
-
-### 下载与安装
-
-从 [GitHub Releases](https://github.com/Uyoung666/ai-image-manager/releases/latest) 下载最新正式版：
-
-- **一键安装版（`Setup.exe`）**：适合大多数用户，无安装向导，按当前 Windows 用户安装并支持应用内更新。
-- **自定义目录安装版（`.msi`）**：提供安装向导，可选择其他磁盘目录；按系统级方式安装，需要管理员权限，默认启用应用内自动更新。
-- **便携版（`.zip`）**：解压后直接运行，适合临时使用或不希望写入系统安装目录的场景。
-
-`Setup.exe` 与 `.msi` 是并行提供的两种安装方式，请勿在同一台电脑上同时安装。已经使用 `Setup.exe` 的用户继续通过应用内更新即可，无需切换到 MSI。程序安装目录只存放应用本体；首次启动选择的应用数据目录用于数据库、缩略图、向量索引和本地模型，两者互不等同。
-
-Setup 和启用更新器的 MSI 通过应用内更新接收 GitHub 新版本。更新只识别已经正式发布、版本标签符合 SemVer、且不是草稿或预发布的 GitHub Release；普通代码推送和仍处于 Draft 状态的 Release 不会推送给客户端。Windows Release 必须同时包含 `RELEASES`、`*-full.nupkg` 和 `*Setup.exe`，发布工作流会自动校验这些文件。
-
-如果曾使用自动更新项显示红叉的早期 MSI，请先用新版 MSI 覆盖安装一次；从这次安装开始，后续版本即可由应用自动检测、下载和更新。
-
-### 自动更新网络与迁移说明
-
-从 v2.2.1 正式版开始，正式安装包和应用内更新以 [GitHub Releases](https://github.com/Uyoung666/ai-image-manager/releases) 为唯一长期来源。自动更新会访问 `api.github.com`、`github.com` 以及 GitHub 附件下载域名；请确保 Windows 系统代理允许这些地址。浏览器扩展代理不会自动传给更新器，更新失败时请检查系统代理、重试，或打开设置中的固定版本 GitHub 手动下载入口。
-
-Setup 和启用自动更新的 MSI 支持应用内更新；禁用更新器的 MSI 与 ZIP 需要手动升级。手动安装时关闭应用，运行目标版本的 Setup 或 MSI，或解压 ZIP 到新的目录；应用数据目录保持不变，照片、数据库、缩略图、向量索引和本地模型不会因升级被删除。GitHub Release 只提供正式版，草稿和预发布版本不会被自动更新选中。
-
-仍使用旧 COS 更新地址的客户端如果无法检查或下载更新，可从 GitHub Releases 下载对应安装包手动覆盖安装，并继续使用原有应用数据目录。
-
-首次启动会引导你：
-
-1. 选择应用数据目录。该目录用于数据库、缩略图、向量索引和本地模型等派生数据。
-2. 检测并选择是否启用 DirectML GPU 加速。
-3. 选择中文或 English 界面。
-
-发布包包含当前版本所需的 AI 模型，正常安装后不需要为首次使用额外下载模型。若模型文件缺失或校验失败，应用可能提示重新获取模型；这类获取行为需要网络连接。
-
-### 第一次导入
-
-1. 点击主页的 **添加文件夹**，或将照片文件夹拖入应用窗口。
-2. 等待扫描、缩略图和 EXIF 处理完成。导入在后台队列中执行，期间可以继续浏览已有照片。
-3. 在侧边栏查看 **AI 智能索引** 进度。语义搜索、以图搜图、视觉重复检测和部分 AI 标签能力需要完成相应索引。
-
-详细操作、快捷键和故障排查请阅读 [《使用指南》](GUIDE.md)。
-
-只想先选片时，可进入 **免导入选片**，选择目录后开始甄选或 PK，无需先导入图库。来源本已受图库监听时，原有导入和 AI 配置继续生效。
-
-## 系统要求
-
-| 项目 | 要求 |
-| --- | --- |
-| 操作系统 | Windows 10 / 11，64 位 |
-| 处理器 | x64 处理器 |
-| 内存 | 建议 8 GB 及以上；大型图库建议 16 GB 及以上 |
-| 存储 | 建议使用 SSD，并为缩略图、数据库、向量索引和模型预留空间 |
-| GPU | 可选；支持 DirectML 的 NVIDIA、AMD 或 Intel GPU 可加速部分 AI 任务，不支持时自动使用 CPU |
-| 运行库 | AI Worker 或原生依赖启动失败时，可能需要 Visual C++ 2015–2022 x64 Redistributable |
-
-实际性能会受到图片格式、分辨率、图库所在磁盘、系统负载、CPU、GPU 和内存等因素影响。
+> **[v2.3.0 新功能](https://github.com/Uyoung666/ai-image-manager/releases/tag/v2.3.0)**　视频入库、GIF 悬停播放、PK 自由对比。升级后，右键已有文件夹，选择 **重新扫描此文件夹** 即可补录视频。[升级与备份](GUIDE.md#从旧版本升级)
 
 ## 主要功能
 
-### 1. AI 搜索与全局检索
+### 记得画面，忘了文件名
 
-- 中文和英文自然语言语义搜索，例如“去年秋天的红叶”“sunset by the beach”。
-- 以图搜图：选择参考图片，查找视觉内容相近的照片。
-- 文件名通配符搜索，例如 `IMG_*.jpg`、`*2025*`、`DSC_00??.ARW`。
-- 按日期、相机、镜头、焦距、光圈、ISO、格式和标签组合筛选。
-- `Ctrl+K` 打开全局搜索，覆盖照片、标签、相册、人物、设置和页面导航。
-- AI 不可用或尚未完成索引时，仍可使用文件名、标签、人物和元数据检索；语义结果需要等待对应索引完成。
+试着搜索 **海边的日落** 或 **雪地里的狐狸**。手边有一张构图接近的样片？把它拖到搜索栏，就能用它找相似照片。
 
-### 2. 浏览与照片管理
+想从一整次旅行中找到某一张？先用文字描述画面，再按日期、相机或镜头缩小范围。搜索结果里的 **标签命中** 和 **语义匹配** 可以分别查看，让你知道一张照片为什么会出现。
 
-- 虚拟化瀑布流、时间分组和真实文件夹树。
-- 单选、多选、范围选择、框选、收藏和滚动位置恢复。
-- `Space` 打开快速预览。双击进入灯箱，支持沉浸全屏、幻灯片、缩放、平移、旋转和缩略图导航。
-- 详情面板显示文件信息、EXIF、标签、位置和原始路径。
-- 文件夹外观设置可为常用文件夹配置颜色和图标，不会修改磁盘上的真实文件夹。
-- 应用内软删除和 30 天回收站，支持恢复、清理和移入 Windows 系统回收站。
+[搜索与筛选](GUIDE.md#搜索) · [按命中来源查看](GUIDE.md#按命中来源查看) · [搜索预设与图库探索](GUIDE.md#搜索预设与图库探索)
 
-| 快速预览 | 照片详情 |
-| :---: | :---: |
-| ![快速预览](screenshots/v2.0.0/quick-preview.png) | ![EXIF 详情](screenshots/v2.0.0/photo-detail.png) |
+### 照片、视频与 GIF，同一个图库
 
-### 3. AI 索引、标签与人物
+在网格中看视频时长，选中一段视频查看分辨率、帧率和编码。鼠标停在 GIF 上就能预览动画，打开大图后可以暂停或拖动进度条。
 
-- 使用本地视觉模型生成图片向量，支持语义搜索和相似度检索。
-- 支持暂停、恢复和增量处理新照片。
-- 手动标签、父子标签层级和 AI 标签建议。
-- 本地人脸检测与特征提取，自动聚类人物并支持命名、合并、隐藏、拆分和重新聚类。
-- DirectML 可用于图像嵌入和人脸识别；探测失败或运行失败时自动回退 CPU。
+[![混合图库，选中一段 4K 视频后，右侧显示视频详情，旁边的 GIF 卡片标有动画时长](assets/readme/v2.3.0/library.webp)](assets/readme/v2.3.0/library.webp)
 
-| 人物整理 | AI 索引与重复检测 |
-| :---: | :---: |
-| ![人物识别](screenshots/v2.0.0/people.png) | ![重复照片检测](screenshots/v2.0.0/duplicates.png) |
+**GIF 也能按内容查找。** 本地 AI 会分析动图的多个画面。视频支持入库和播放，暂不参与图片语义分析。
 
-### 4. 相册、序列与漫游
+<p align="center">
+  <a href="assets/readme/v2.3.0/gif-hover.mp4"><img src="assets/readme/v2.3.0/gif-hover.webp" width="480" alt="打开演示，鼠标停在网格中央的风暴动图上，移开后恢复封面"></a>
+  <br>
+  <a href="assets/readme/v2.3.0/gif-hover.mp4">▶ 查看 GIF 悬停播放演示 · 9 秒 · MP4</a>
+</p>
 
-- 普通相册：手动添加、移除和设置封面。
-- 智能相册：按日期、相机、镜头、标签、焦距、光圈、ISO 和格式等规则自动匹配。
-- 序列识别：识别连拍和延时摄影，支持严格、平衡、宽松或自定义预设。
-- 序列管理：查看序列帧、播放序列、选择代表照片、调整顺序和拆分序列。
-- 漫游：手动或在应用闲置时浏览时光胶囊、主题放映、图库遗珠等内容，并可将一轮漫游保存为相册。
+[补录和播放视频](GUIDE.md#视频入库与播放) · [GIF 播放与导出](GUIDE.md#gif-动图) · [各类媒体支持哪些操作](GUIDE.md#媒体能力对照)
 
-### 5. 专业选片
+### 从连拍中挑出最满意的一张
 
-- **PK / Duel 模式**：两张照片对比，使用 Elo 评分形成排序。
-- **甄选 / Curate 模式**：逐张决定保留、淘汰或跳过相似照片。
-- PK 支持快速、标准和精细三种比较策略，以及同步缩放、EXIF 叠加、撤销和疲劳提醒。
-- 结果页支持排名查看、Top-N 标记、多选、加入相册、导出和移入回收站。
+先逐张甄选，再让候选照片两两 PK。排名出来后，如果还在几张照片之间犹豫，选中至少两张，打开 **自由对比**。
 
-| PK 对比 | 甄选模式 | 结果排名 |
-| :---: | :---: | :---: |
-| ![PK 对比](screenshots/v2.0.0/culling-pk.png) | ![甄选模式](screenshots/v2.0.0/culling-curate.png) | ![选片结果](screenshots/v2.0.0/culling-export.png) |
+[![雪地狐狸自由对比，左侧固定参考照片，右侧切换候选，选定新参考后继续比较](assets/readme/v2.3.0/free-comparison.gif)](assets/readme/v2.3.0/free-comparison.mp4)
 
-免导入选片可从目录直接开始，不新增图库监听或启动图库 AI；已有预览支持离线复审，复制原片仍需连接来源。目录项目和图库会话均支持归档与恢复，详见[使用指南](GUIDE.md#免导入选片)。
+[▶ 查看完整演示 · 自由对比与切换参考图 · 13 秒 · MP4](assets/readme/v2.3.0/free-comparison.mp4)
 
-### 6. 重复检测与影像分析
+固定左图，用方向键切换右侧候选。看见更喜欢的姿态，点 **设为参考**，就能拿它和其余照片继续比较。只有点击 **保留这张** 才会写入保留决定。
 
-- 检测文件内容完全相同、视觉上相同和视觉上相似的照片组。
-- 结合文件哈希、感知哈希和视觉相似度进行候选分组；视觉相似不等于文件重复，清理前应人工确认。
-- 提供保留者、忽略组和批量清理操作，并使用 30 天回收站保护误操作。
-- 仪表盘按概览、器材、曝光、拍摄技术、时间、地点与色彩展示图库统计。
-- 图表可下钻到匹配照片，统计范围支持全部、今年、近 12 个月和自定义日期。
+两张人像构图相近，哪张对焦更准？在 PK 中打开 **左右联动**，放大到眼睛附近。拖动一侧，另一侧会跟着移动，方便对照眼神和表情。
 
-![数据仪表盘](screenshots/v2.0.0/dashboard-1.png)
+[![人像 PK 中开启左右联动，两张构图相近的照片同步放大，拖动一侧时两张照片一起平移](assets/readme/v2.3.0/linked-zoom.webp)](assets/readme/v2.3.0/linked-zoom.mp4)
 
-### 7. 批量处理、导出与分享
+[▶ 查看完整演示 · 人像 PK 左右联动缩放与平移 · 22 秒 · MP4](assets/readme/v2.3.0/linked-zoom.mp4)
 
-- 批量收藏、加入相册、重命名、格式转换、缩放和水印。
-- 支持将原图或压缩版本导出为 ZIP；压缩导出可设置质量和最大宽度。
-- 生成包含缩略图、EXIF 和标签的单文件 HTML 分享页面。
-- 支持文字或图片水印、9 个锚点、透明度、字号/缩放和预览。
-- 可选集成系统托盘、开机启动、全局快捷键和 Windows “发送到”。
+选片完成后，可以复制保留原片及配套的 XMP、ACR 编辑记录交给修图师，也可以导出带水印的 JPEG 副本。
 
-### 8. 云存储与分享
+[免导入选片](GUIDE.md#免导入选片) · [自由对比](GUIDE.md#自由对比) · [复制原片与编辑记录](GUIDE.md#原片复制重试与加入图库) · [导出与分享](GUIDE.md#导出分享与水印)
 
-支持以下用户可配置的存储提供商：
+### 从图库看自己的拍摄习惯
 
-- **WebDAV**：适用于坚果云等兼容 WebDAV 的服务。
-- **Amazon S3 / S3 兼容存储**：需要 endpoint、bucket、access key 和 secret key 等配置。
+哪支镜头用得最多？哪几个月拍得最频繁？在仪表盘中选择时间范围，查看器材、曝光、地点与色彩分布。点击支持筛选的图表项，可以回到对应的照片。
 
-云配置不会自动上传照片。只有用户在设置中完成配置并主动执行上传或发布分享页面时，应用才会向所选服务发送对应数据。云服务的可用性、权限和隐私政策由服务提供商决定。
+[![数据仪表盘中的年度拍摄趋势、图库健康度和器材使用统计](assets/readme/v2.3.0/dashboard.webp)](assets/readme/v2.3.0/dashboard.webp)
 
-## v2.0.0 界面预览
+[读懂统计和元数据覆盖率](GUIDE.md#数据仪表盘)
 
-以下截图来自 v2.0.0 实测界面，补充展示预览、序列、相册、设置、选片和仪表盘流程。
+### 更多功能
 
-| 灯箱 | 人脸待处理 |
-| :---: | :---: |
-| ![灯箱](screenshots/v2.0.0/lightbox.png) | ![人脸待处理](screenshots/v2.0.0/face-review.png) |
-
-| 序列及序列详情 | 智能相册 |
-| :---: | :---: |
-| ![序列及序列详情](screenshots/v2.0.0/sequences.png) | ![智能相册](screenshots/v2.0.0/smart-albums.png) |
-
-| 快捷键 | 设置页 |
-| :---: | :---: |
-| ![快捷键](screenshots/v2.0.0/keyboard-shortcuts.png) | ![设置页](screenshots/v2.0.0/settings.png) |
-
-| 选片工作区 | 数据仪表盘（二） |
-| :---: | :---: |
-| ![选片工作区](screenshots/v2.0.0/culling-overview.png) | ![数据仪表盘（二）](screenshots/v2.0.0/dashboard-2.png) |
-
-![数据仪表盘（三）](screenshots/v2.0.0/dashboard-3.png)
-
-## 支持的图片格式
-
-| 类别 | 格式 |
+| 想做的事 | 使用指南 |
 | --- | --- |
-| 常用格式 | JPG、JPEG、PNG、WebP、AVIF、TIFF、TIF、HEIC、HEIF、GIF、BMP、ICO |
-| 相机 RAW | CR2、CR3、NEF、NRW、ARW、SRF、SR2、DNG、ORF、RW2、RAF、PEF、RWL、3FR、RAW |
+| 整理照片 | [标签](GUIDE.md#标签管理) · [人物](GUIDE.md#人物管理) · [智能相册](GUIDE.md#相册与智能相册) · [重复检测](GUIDE.md#重复照片检测) |
+| 浏览与回顾 | [灯箱](GUIDE.md#灯箱) · [连拍与延时序列](GUIDE.md#序列管理) · [漫游](GUIDE.md#漫游) |
+| 管理文件 | [批量改名与转换](GUIDE.md#批量操作) · [重新关联](GUIDE.md#图库来源状态与重新关联) · [回收站](GUIDE.md#回收站) |
+| 自定义与分享 | [主题与语言包](GUIDE.md#插件) · [水印](GUIDE.md#水印) · [WebDAV 与 S3](GUIDE.md#云存储) · [快捷键](GUIDE.md#键盘快捷键) |
 
-共支持 27 种扩展名。RAW 文件主要通过读取文件内嵌 JPEG 预览来生成缩略图、预览和 AI 分析；如果 RAW 文件不包含可用内嵌预览，结果可能受限。
+## 快速开始
 
-## 性能参考
+在 [GitHub Releases](https://github.com/Uyoung666/ai-image-manager/releases/latest) 的 **Assets** 中选择一个 Windows x64 安装包。
 
-以下是早期版本的实测数据，数值四舍五入到秒：
+| 下载文件 | 适用场景 | 升级方式 |
+| --- | --- | --- |
+| **`*Setup.exe`** | 推荐，按当前用户一键安装 | 应用内更新 |
+| `.msi` | 自选安装目录，需要管理员权限 | 默认应用内更新，关闭更新组件后手动升级 |
+| `.zip` | 解压后直接运行 | 手动解压到新目录 |
 
-| 工作量 | 导入 | AI 嵌入 | 总耗时 |
-| ---: | ---: | ---: | ---: |
-| 1,000 张照片 | 30 秒 | 32 秒 | **62 秒** |
-| 单日 10,000 张 JPG 照片 | 约 340 秒（5 分 40 秒） | 约 746 秒（12 分 26 秒） | **约 1,086 秒（18 分 06 秒）** |
+1. 安装或解压后启动应用。选择存放图库数据的目录，确认 GPU 和语言设置。
+2. 点 **添加文件夹**，先试一个小目录。缩略图出现后就可以浏览。
+3. 在侧栏查看 **AI 智能索引** 进度。相关照片处理完成后，在主页输入一段画面描述。
 
-单日 10,000 张测试完成了导入、缩略图/EXIF/哈希准备和 SigLIP 嵌入，测试后的派生数据已清理。耗时会随设备、图库和图片格式而变。
+请勿同时安装 Setup 和 MSI。内置中文和英文，日语请下载同版本的官方 `.aim-plugin` 语言包。
 
-## 工作方式与数据边界
+[首次使用](GUIDE.md#快速入门) · [升级与备份](GUIDE.md#从旧版本升级) · [常见问题](GUIDE.md#常见问题)
 
-```text
-你选择的照片文件夹
-        │
-        ├─ 扫描与增量监听 ──► SQLite / EXIF / 文件状态
-        ├─ 缩略图与预览 ─────► 本地缓存 / 浏览 / 灯箱
-        └─ AI Worker ───────► SigLIP 向量 / 人脸特征 / AI 标签
-                                      │
-                                      └─► 语义搜索、以图搜图、人物聚类、重复检测
+## 系统要求
 
-派生数据存放在应用数据目录；原始照片仍保留在用户选择的文件夹中。
-```
-
-原始照片保存在你选择的位置。来源离线、缺失或移动时，应用会保留图库记录和整理关系。可在 **设置 → 图库来源** 检查、重新关联，或确认影响后移除缺失记录。数据库、缩略图、向量索引、模型和日志存放在应用数据目录。
+- **Windows 10 / 11 x64**，建议 8 GB 内存，大型图库建议 16 GB 及以上。建议用 SSD 存放图库数据。
+- **GPU 可选**。支持 DirectML 的 NVIDIA、AMD 或 Intel 显卡可加速部分 AI 任务。
+- **媒体格式**包括 JPEG、PNG、HEIC、GIF 等 27 种图片扩展名（含相机 RAW），以及 MP4、MOV、M4V、WebM、MKV 和 AVI。RAW 预览依赖内嵌 JPEG，视频播放取决于编码。[完整格式与限制](GUIDE.md#文件格式)
 
 ## 隐私、网络与诊断
 
-- 照片索引、缩略图生成、EXIF 读取、向量计算、人脸特征提取和搜索处理默认在本机完成。
-- 应用不会自动上传照片内容；也不会把照片、数据库、EXIF、人脸/向量数据或搜索词作为诊断包内容。
-- 如果启用自动更新，应用会访问更新服务检查并下载新版本。可在 **设置 → 软件更新** 中调整自动更新、提醒和代理。
-- 如果配置 WebDAV/S3 并主动上传照片或分享页面，对应数据会发送到用户选择的服务。
-- **设置 → 帮助与诊断** 可在本地生成严格脱敏的诊断包。诊断包不会自动上传，只有用户主动导出或附加到 Issue 时才会离开设备；原生崩溃转储默认关闭。
+应用不会自动上传你的照片。更新检查和模型恢复可能需要联网。使用 WebDAV 或 S3 时，主动上传或发布分享页才会向所选服务发送内容。原片可能包含 GPS，公开分享前请核对导出方式和附带字段。
 
-连接云存储或下载自动更新时，请查阅对应服务的隐私政策。
-
-## 内置 AI 模型与许可
-
-发布包包含当前版本需要的模型资产，详细版权和许可信息见 [THIRD_PARTY_MODEL_NOTICES.md](THIRD_PARTY_MODEL_NOTICES.md) 及 [`licenses/`](licenses)。以下模型均在本机运行，职责彼此独立：
-
-| 模型 | 主要能力 | 明确边界 | 许可 |
-| --- | --- | --- | --- |
-| **SigLIP Base Patch16-224** | 图像和文本嵌入；768 维、L2 归一化的统一向量空间；文本搜图、以图搜图、AI 标签建议、视觉重复检测和相似候选分组 | 不负责图像生成、修图、OCR 或人脸识别 | Apache License 2.0 |
-| **OPUS-MT Chinese to English** | 将中文搜索词在本地翻译为英文查询，帮助中文查询进入 SigLIP 文本嵌入流程 | 不生成图像，不提取图像或人脸特征，也不是通用翻译服务 | CC BY 4.0 |
-| **YuNet** | 本地人脸检测和 5 点面部关键点定位，输出人脸框与位置特征供人物流程使用 | 不判断人物身份，不负责通用图像嵌入或语义搜索 | MIT License |
-| **SFace** | 本地 128 维人脸特征嵌入，用于人脸相似度、人物聚类和人物整理 | 不负责人脸检测，不负责通用图像嵌入或文本搜图 | Apache License 2.0 |
-
-### 当前标准版模型能力
-
-当前标准嵌入模型适配器为 `siglip-v1-base-patch16-224`（SigLIP Base Patch16-224）：
-
-- 同时提供图像嵌入和文本嵌入，使用 768 维、L2 归一化的统一向量空间。
-- 支持中文和英文语义搜索，即文本搜图。
-- 支持以图搜图和视觉相似度排序。
-- 支持 AI 标签建议所需的图像/标签相似度计算。
-- 支持视觉重复照片检测和相似照片候选分组。
-- 使用新版图片预处理与 `siglip-v2-bicubic-pending` 阈值 profile；语义检索策略有专项回归，标签和视觉重复判断阈值仍处于进一步验证阶段。
-
-中文查询进入文本搜图流程前，必要时由 OPUS-MT 在本地翻译为英文；人物相关能力则由 YuNet（检测与关键点）和 SFace（人脸特征）独立完成。模型输出用于相似度、检索和辅助整理，不代表对照片内容的绝对判断。
+[数据处理与诊断包](GUIDE.md#隐私网络与诊断) · [第三方模型声明](THIRD_PARTY_MODEL_NOTICES.md) · [依赖声明](THIRD_PARTY_NOTICES.md)
 
 ## 本地开发
 
-### 环境准备
+<details>
+<summary>开发环境、技术架构与常用命令</summary>
 
-- Windows 10 / 11
-- [Node.js 22](https://nodejs.org/)
-- npm
-- 可编译 `better-sqlite3`、LanceDB、Sharp 和 ONNX Runtime 等原生依赖的 Windows C++ 构建环境
-
-### 启动项目
+使用 Windows x64、Node.js 22、npm 和 Windows C++ 构建工具。`npm ci` 会为 Electron 重建原生模块。
 
 ```bash
 git clone https://github.com/Uyoung666/ai-image-manager.git
@@ -306,56 +134,20 @@ npm ci
 npm run dev
 ```
 
-`npm ci` 后会执行 Electron 原生模块重建。开发环境中的模型文件应按项目说明准备；发布构建会从允许的模型清单中整理模型资产。
+开发环境默认使用项目旁的 `<项目文件夹名>-dev-data`，可通过 `AI_IMAGE_MANAGER_USER_DATA_DIR` 指向独立的测试目录。本地模型需单独准备，参见[模型清单与许可](THIRD_PARTY_MODEL_NOTICES.md)。
 
-`npm run dev` 和 `npm start` 将开发版数据保存在项目旁的 `<项目文件夹名>-dev-data` 目录。首次启动会初始化空白图库，后续启动沿用该目录。可在启动前设置 `AI_IMAGE_MANAGER_USER_DATA_DIR` 覆盖开发目录。
-
-在“设置 → 存储 → 数据目录”可以新建空白图库、打开已有图库的根目录，或将当前图库迁移到空文件夹。迁移默认保留旧数据，勾选清理后会在新库可用时清理旧位置的托管数据。照片原件仍在原位置。
-
-### 常用命令
-
-| 命令 | 用途 |
+| 模块 | 技术 |
 | --- | --- |
-| `npm run dev` | 启动 Electron + Vite 开发环境 |
-| `npm test` | 运行 Vitest 测试 |
-| `npm run test:e2e` | 运行 Playwright E2E 测试 |
-| `npm run check` | 执行格式和 lint 检查 |
-| `npm run make` | 构建 Windows 分发包 |
-| `npm run db:generate` | 生成 Drizzle 迁移 |
-| `npm run db:migrate` | 应用数据库迁移 |
+| 桌面与界面 | Electron、React、TypeScript、TanStack、Tailwind CSS |
+| 索引与媒体 | SQLite、Drizzle、LanceDB、Sharp、ExifTool |
+| 本地推理 | ONNX Runtime、DirectML、SigLIP、OPUS-MT、YuNet、SFace |
 
-## 技术架构
+`npm test` 运行 Vitest，`npm run check` 检查格式与 lint，`npm run test:e2e` 运行 Playwright，`npm run make` 构建 Windows 分发包。
 
-| 层级 | 主要技术 |
-| --- | --- |
-| 桌面运行时 | Electron 41、Electron Forge |
-| 渲染界面 | React 19、TypeScript、TanStack Router / Query |
-| UI | Tailwind CSS 4、Radix UI、shadcn/ui |
-| 数据与索引 | SQLite、better-sqlite3、Drizzle ORM、LanceDB |
-| 图片与元数据 | Sharp、ExifTool、exifr |
-| AI 推理 | Transformers.js、ONNX Runtime、DirectML |
-| 工程与测试 | Vite、Vitest、Playwright、Biome / Ultracite |
+[产品文档更新清单](assets/readme/MAINTENANCE.md)
 
-主要目录：
+</details>
 
-```text
-src/routes/       React 页面与路由
-src/components/   可复用 UI 组件
-src/actions/      渲染进程侧 IPC 封装
-src/ipc/          类型化 IPC 路由与处理器
-src/services/     索引、缩略图、AI、人物、云同步等服务
-src/db/           数据库 schema 与访问层
-src/tests/        单元、集成和 E2E 测试
-```
+欢迎[报告问题或提出建议](https://github.com/Uyoung666/ai-image-manager/issues)。提交 PR 时请说明改动目的和验证方法，界面改动请附脱敏截图。也可以从[制作主题插件](docs/plugin-development.md)开始。
 
-## 相关文档
-
-- [中文使用指南](GUIDE.md)
-- [English User Guide](GUIDE.en.md)
-- [English README](README.en.md)
-- [第三方模型声明](THIRD_PARTY_MODEL_NOTICES.md)
-- [版本与下载](https://github.com/Uyoung666/ai-image-manager/releases)
-
-## 许可证
-
-本项目采用 [MIT License](LICENSE) 发布。第三方模型和依赖分别遵循其对应许可证；请同时阅读 [THIRD_PARTY_MODEL_NOTICES.md](THIRD_PARTY_MODEL_NOTICES.md) 和 [`licenses/`](licenses) 中的声明。
+[官方网站](https://ai-image-manager.uyoungvision.cn) · [MIT 许可证](LICENSE) · [第三方许可](licenses)
