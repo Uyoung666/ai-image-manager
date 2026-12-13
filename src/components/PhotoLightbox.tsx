@@ -116,6 +116,14 @@ export interface LightboxPhoto extends LightboxInfoPhoto, LibraryPhotoStatus {
 function canPreloadSequencePhoto(photo: LightboxPhoto) {
   return photo.mediaType !== "video" && !requiresStaticFrameWarning(photo);
 }
+
+function frameKey(
+  kind: string,
+  { photoId, src, retry }: ReturnType<typeof useLightboxImage>["request"]
+) {
+  return `${kind}-${photoId}-${src}-${retry}`;
+}
+
 interface PhotoLightboxProps {
   autoPlay?: boolean;
   initialIndex: number;
@@ -458,6 +466,36 @@ export const PhotoLightbox = memo(function PhotoLightbox({
     !(original.loaded || fit.loaded || preview.loaded || imageError);
   const sequenceFrame = previewPlayback && previewUrl ? preview : original;
   const activeImageRequest = (sequencePlayback ? sequenceFrame : fit).request;
+  const lastSequenceFrame = useRef<{
+    key: string;
+    photo: LightboxPhoto;
+  } | null>(null);
+  const pendingSequenceFrame = useRef<string | null>(null);
+  // Pausing during a swap still needs the previous image. Manual navigation
+  // selects a different target and must never inherit that image.
+  const waitingForFrame =
+    sequencePlayback &&
+    needsLoading &&
+    !isVideo &&
+    (previewPlayback ||
+      (pendingSequenceFrame.current === photoKey &&
+        lastSequenceFrame.current?.photo.id !== photo?.id));
+  const decodedFrame = [original, fit, preview].find((frame) => frame.loaded);
+  const sequenceKey =
+    sequencePlayback && decodedFrame && !imageError && !isVideo
+      ? frameKey(
+          decodedFrame === original ? "original" : "preview",
+          decodedFrame.request
+        )
+      : null;
+  useLayoutEffect(() => {
+    pendingSequenceFrame.current =
+      waitingForFrame && activeImageRequest.src ? photoKey : null;
+    if (!waitingForFrame) {
+      lastSequenceFrame.current =
+        sequenceKey && photo ? { key: sequenceKey, photo } : null;
+    }
+  }, [activeImageRequest.src, photo, photoKey, sequenceKey, waitingForFrame]);
   useBrowsePrefetch(
     photos,
     safeIndex,
@@ -1068,14 +1106,16 @@ export const PhotoLightbox = memo(function PhotoLightbox({
     const interval = window.setInterval(() => {
       setProgress(clamp((performance.now() - started) / delay, 0, 1));
     }, 100);
-    const timeout = window.setTimeout(() => {
-      if (photoIndex < photos.length) {
+    // Keep the playback clock running without cancelling a slow decode.
+    const tick = window.setInterval(() => {
+      if (photoIndex < photos.length && !pendingSequenceFrame.current) {
+        window.clearInterval(tick);
         navigate(1, false);
       }
     }, delay);
     return () => {
       window.clearInterval(interval);
-      window.clearTimeout(timeout);
+      window.clearInterval(tick);
     };
   }, [
     canAdvanceSlideshow,
@@ -1323,29 +1363,17 @@ export const PhotoLightbox = memo(function PhotoLightbox({
         : "transform 150ms cubic-bezier(0.16, 1, 0.3, 1)",
     willChange: "transform",
   };
+  // Keep the decoded DOM image in the same keyed list until its replacement
+  // is ready. Recreating it from the cached URL can still lose a paint.
+  const retainedFrame = waitingForFrame ? lastSequenceFrame.current : null;
   const frames = [
-    ...(showPreview && previewUrl
-      ? [
-          {
-            kind: "preview",
-            src: previewUrl,
-            state: preview,
-            retry: previewRetry,
-          },
-        ]
-      : []),
+    ...(retainedFrame ? [retainedFrame] : []),
+    ...(showPreview && previewUrl ? [{ kind: "preview", state: preview }] : []),
     ...(original.request.enabled && original.request.src
-      ? [
-          {
-            kind: "original",
-            src: original.request.src,
-            state: original,
-            retry: sourceKey,
-          },
-        ]
+      ? [{ kind: "original", state: original }]
       : []),
     ...(fit.request.enabled && fit.request.src
-      ? [{ kind: "fit", src: fit.request.src, state: fit, retry: sourceKey }]
+      ? [{ kind: "fit", state: fit }]
       : []),
   ];
   const retryImage = () => {
@@ -1361,8 +1389,7 @@ export const PhotoLightbox = memo(function PhotoLightbox({
     (original.error && (preview.loaded || fit.loaded)) ||
     (fit.error && preview.loaded && !original.loaded);
   const initialFrame = sequencePlayback ? sequenceFrame : fit;
-  const visibleFrame =
-    [original, fit, preview].find((frame) => frame.loaded) ?? initialFrame;
+  const visibleFrame = decodedFrame ?? initialFrame;
   const originalFrame = original.request.enabled ? original : fit;
   const isZoomed = zoom > 1;
   const beginPan = (event: PointerEvent<HTMLDivElement>) => {
@@ -1925,6 +1952,24 @@ export const PhotoLightbox = memo(function PhotoLightbox({
           )}
           {!isVideo &&
             frames.map((frame) => {
+              if ("key" in frame) {
+                return (
+                  <img
+                    alt=""
+                    aria-hidden="true"
+                    className="pointer-events-none max-h-full max-w-full select-none object-contain opacity-100"
+                    data-browse-visible
+                    draggable={false}
+                    height={frame.photo.height || undefined}
+                    key={frame.key}
+                    style={{
+                      ...imageStyle,
+                      ...fitImage(frame.photo, imageArea),
+                    }}
+                    width={frame.photo.width || undefined}
+                  />
+                );
+              }
               const selected = frame.state === visibleFrame;
               const visible =
                 selected &&
@@ -1959,7 +2004,7 @@ export const PhotoLightbox = memo(function PhotoLightbox({
                     !(sourceUnavailable || previewPlayback || isZoomed)
                   }
                   height={photo.height || undefined}
-                  key={`${frame.kind}-${photo.id}-${frame.src}-${frame.retry}`}
+                  key={frameKey(frame.kind, frame.state.request)}
                   onDoubleClick={toggleZoom}
                   onDragStart={startOriginalDrag}
                   ref={frame.state.ref}

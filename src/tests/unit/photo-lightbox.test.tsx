@@ -679,6 +679,84 @@ describe("PhotoLightbox", () => {
     );
   });
 
+  it.each([
+    true,
+    false,
+  ])("keeps the last decoded frame visible across playback and wraparound (thumbnails: %s)", async (thumbnails) => {
+    vi.useFakeTimers();
+    renderSequence(
+      thumbnails
+        ? photos
+        : photos.map((item) => ({ ...item, thumbnailPath: "" }))
+    );
+    const selector = thumbnails
+      ? "[data-lightbox-playback-frame]"
+      : "[data-lightbox-original-frame]";
+    const first = getFrame(selector);
+    await loadImage(first);
+
+    act(() => vi.advanceTimersByTime(167));
+    const second = getFrame(selector);
+    expect(second).not.toBe(first);
+    const pending = deferImageDecode(second);
+    fireEvent.load(second);
+    expect(getFrame("[data-browse-visible]")).toBe(first);
+    expect(first).toHaveClass("opacity-100");
+    expect(first).toHaveAttribute("aria-hidden", "true");
+    expect(second).toHaveClass("opacity-0");
+    act(() => vi.advanceTimersByTime(167));
+    expect(getFrame(selector)).toBe(second);
+    expect(getFrame("[data-browse-visible]")).toBe(first);
+    await act(async () => pending.resolveDecode());
+    expect(first).not.toBeInTheDocument();
+    expect(getFrame("[data-browse-visible]")).toBe(second);
+
+    act(() => vi.advanceTimersByTime(167));
+    expect(getFrame("[data-browse-visible]")).toBe(second);
+    const wrapped = getFrame(selector);
+    await loadImage(wrapped);
+    expect(second).not.toBeInTheDocument();
+    expect(getFrame("[data-browse-visible]")).toBe(wrapped);
+    expect(document.querySelectorAll("img")).toHaveLength(1);
+  });
+
+  it("keeps a visible image when paused in the middle of a frame swap", async () => {
+    vi.useFakeTimers();
+    renderSequence();
+    const first = getFrame("[data-lightbox-playback-frame]");
+    await loadImage(first);
+    act(() => vi.advanceTimersByTime(167));
+    const second = getFrame("[data-lightbox-playback-frame]");
+    fireEvent.keyDown(window, { key: " " });
+    expect(getFrame("[data-browse-visible]")).toBe(first);
+    await loadImage(second);
+    expect(getFrame("[data-browse-visible]")).toBe(second);
+    expect(first).not.toBeInTheDocument();
+    const original = getFrame("[data-lightbox-original-frame]");
+    await loadImage(original);
+    expect(getFrame("[data-browse-visible]")).toBe(original);
+    expect(second).not.toBeInTheDocument();
+  });
+
+  it("keeps the paused original when resuming and clears it on a preview error", async () => {
+    vi.useFakeTimers();
+    renderSequence();
+    await loadImage(getFrame("[data-lightbox-playback-frame]"));
+    fireEvent.keyDown(window, { key: " " });
+    const original = getFrame("[data-lightbox-original-frame]");
+    await loadImage(original);
+
+    fireEvent.keyDown(window, { key: " " });
+    expect(getFrame("[data-browse-visible]")).toBe(original);
+    const preview = getFrame("[data-lightbox-playback-frame]");
+    fireEvent.error(preview);
+    expect(original).not.toBeInTheDocument();
+    expect(screen.getByText("imageLoadFailed")).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(167));
+    expect(screen.getByText("2 / 2")).toBeInTheDocument();
+    expect(screen.queryByText("imageLoadFailed")).not.toBeInTheDocument();
+  });
+
   it("freezes a loaded sequence frame immediately when paused with the button", async () => {
     vi.useFakeTimers();
     renderSequence();

@@ -171,7 +171,14 @@ async function assertBounds() {
   expect(issues).toEqual({ overflow: false, escaped: false });
 }
 
-async function startSequencePlayback() {
+async function startSequencePlayback(size: (typeof SIZES)[number]) {
+  await app.evaluate(({ BrowserWindow }, requested) => {
+    BrowserWindow.getAllWindows()[0].setSize(requested.width, requested.height);
+  }, size);
+  await page.reload();
+  await page.waitForFunction(() => Boolean(window.__e2eNavigate));
+  await page.evaluate(() => window.__e2eNavigate?.("/"));
+  await page.getByRole("button", { name: SEQUENCES }).click();
   const group = page.locator('[data-sequence-id="1"]');
   await expect(group).toBeVisible();
   await group.dblclick();
@@ -206,23 +213,51 @@ async function startSequencePlayback() {
       )
     )
     .toBe(true);
+  await expect(preview).toHaveCSS("opacity", "1");
   return { lightbox, preview };
 }
 
 for (const size of SIZES) {
+  test(`${size.width}x${size.height} keeps a visible image through a 12 fps sequence loop`, async () => {
+    const { lightbox } = await startSequencePlayback(size);
+    await lightbox.getByRole("button", { name: "12 fps", exact: true }).click();
+    const result = await lightbox
+      .locator("[data-lightbox-canvas]")
+      .evaluate(async (canvas, count) => {
+        let samples = 0;
+        let blank = 0;
+        let changes = 0;
+        let previous = "";
+        const start = performance.now();
+        while (changes < count && performance.now() - start < 5000) {
+          await new Promise(requestAnimationFrame);
+          samples++;
+          const visible = [...canvas.querySelectorAll("img")].find(
+            (image) =>
+              image.complete &&
+              image.naturalWidth > 0 &&
+              Number(getComputedStyle(image).opacity) > 0
+          );
+          if (!visible) {
+            blank++;
+          } else if (visible.currentSrc !== previous) {
+            if (previous) {
+              changes++;
+            }
+            previous = visible.currentSrc;
+          }
+        }
+        return { blank, changes, samples };
+      }, FRAME_COUNT);
+    expect(result).toMatchObject({ blank: 0, changes: FRAME_COUNT });
+    await assertBounds();
+    await lightbox.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(lightbox).toHaveCount(0);
+  });
+
   for (const pauseWith of ["button", "Space"] as const) {
     test(`${size.width}x${size.height} ${pauseWith} freezes the preview while the original loads`, async () => {
-      await app.evaluate(({ BrowserWindow }, requested) => {
-        BrowserWindow.getAllWindows()[0].setSize(
-          requested.width,
-          requested.height
-        );
-      }, size);
-      await page.reload();
-      await page.waitForFunction(() => Boolean(window.__e2eNavigate));
-      await page.evaluate(() => window.__e2eNavigate?.("/"));
-      await page.getByRole("button", { name: SEQUENCES }).click();
-      const { lightbox, preview } = await startSequencePlayback();
+      const { lightbox, preview } = await startSequencePlayback(size);
 
       let releaseOriginals: () => void = () => undefined;
       const gate = new Promise<void>((resolve) => {
@@ -364,17 +399,7 @@ for (const size of SIZES) {
   }
 
   test(`${size.width}x${size.height} keeps the preview after an original failure and retries successfully`, async () => {
-    await app.evaluate(({ BrowserWindow }, requested) => {
-      BrowserWindow.getAllWindows()[0].setSize(
-        requested.width,
-        requested.height
-      );
-    }, size);
-    await page.reload();
-    await page.waitForFunction(() => Boolean(window.__e2eNavigate));
-    await page.evaluate(() => window.__e2eNavigate?.("/"));
-    await page.getByRole("button", { name: SEQUENCES }).click();
-    const { lightbox, preview } = await startSequencePlayback();
+    const { lightbox, preview } = await startSequencePlayback(size);
 
     let originalRequests = 0;
     const originalRequest = (url: URL) =>
