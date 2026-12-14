@@ -1,6 +1,8 @@
 <div align="center">
 
-# <img src="assets/icons/icon-256.png" alt="" width="40" height="40" align="middle"> AI Image Manager
+<img src="assets/icons/icon-256.png" alt="AI Image Manager icon" width="96" height="96">
+
+<h1>AI Image Manager</h1>
 
 **Find the photos you remember.**<br>
 A local-first AI photo manager for Windows. Describe a scene to find a photo, browse videos and GIFs in your existing folders, and pick your best shots.
@@ -47,11 +49,9 @@ Check a video's duration in the grid, then select it to see its resolution, fram
 
 **Find GIFs by what happens in them.** Local AI analyzes multiple frames of an animation. Videos support browsing and playback but are excluded from image analysis.
 
-<p align="center">
-  <a href="assets/readme/v2.3.0/gif-hover.mp4"><img src="assets/readme/v2.3.0/gif-hover.webp" width="480" alt="Open the demo of a storm GIF playing under the pointer and returning to its cover when the pointer leaves"></a>
-  <br>
-  <a href="assets/readme/v2.3.0/gif-hover.mp4">▶ Preview a GIF on hover · 9 sec · MP4</a>
-</p>
+[![Storm clouds roll across the GIF in the center of the grid while the pointer hovers over it. The cover returns when the pointer moves away.](assets/readme/v2.3.0/gif-hover.webp)](assets/readme/v2.3.0/gif-hover.mp4)
+
+[▶ Watch the full demo · Preview a GIF on hover · 9 sec · MP4](assets/readme/v2.3.0/gif-hover.mp4)
 
 [Import and play videos](GUIDE.en.md#import-and-play-videos) · [Play and export GIFs](GUIDE.en.md#animated-gifs) · [Media support](GUIDE.en.md#media-capabilities)
 

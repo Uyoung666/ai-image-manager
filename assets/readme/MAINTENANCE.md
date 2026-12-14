@@ -15,6 +15,6 @@
 | --- | --- |
 | `explore-zh.webp`、`explore-en.webp` | 中英文首页探索面板 |
 | `library.webp`、`dashboard.webp` | 混合图库和数据仪表盘 |
-| `gif-hover.webp`、`gif-hover.mp4` | GIF 悬停预览 |
+| `gif-hover.webp`、`gif-hover.mp4` | GIF 悬停播放与移开后恢复封面，循环动图及完整录屏 |
 | `linked-zoom.webp`、`linked-zoom.mp4` | 人像 PK 左右联动缩放与平移，循环动图及完整录屏 |
 | `free-comparison.gif`、`free-comparison.mp4` | 自由对比精选片段及完整录屏 |

@@ -1,6 +1,8 @@
 <div align="center">
 
-# <img src="assets/icons/icon-256.png" alt="" width="40" height="40" align="middle"> AI Image Manager
+<img src="assets/icons/icon-256.png" alt="AI Image Manager 图标" width="96" height="96">
+
+<h1>AI Image Manager</h1>
 
 **让每一张照片，都更容易被找到。**<br>
 面向 Windows 的本地 AI 图库。用一句话找照片，浏览视频和 GIF，从一组连拍中挑出最喜欢的一张。
@@ -45,11 +47,9 @@
 
 **GIF 也能按内容查找。** 本地 AI 会分析动图的多个画面。视频支持入库和播放，暂不参与图片语义分析。
 
-<p align="center">
-  <a href="assets/readme/v2.3.0/gif-hover.mp4"><img src="assets/readme/v2.3.0/gif-hover.webp" width="480" alt="打开演示，鼠标停在网格中央的风暴动图上，移开后恢复封面"></a>
-  <br>
-  <a href="assets/readme/v2.3.0/gif-hover.mp4">▶ 查看 GIF 悬停播放演示 · 9 秒 · MP4</a>
-</p>
+[![鼠标悬停在图库中央的风暴 GIF 上时，云层开始翻滚，移开后恢复封面](assets/readme/v2.3.0/gif-hover.webp)](assets/readme/v2.3.0/gif-hover.mp4)
+
+[▶ 查看完整演示 · GIF 悬停播放 · 9 秒 · MP4](assets/readme/v2.3.0/gif-hover.mp4)
 
 [补录和播放视频](GUIDE.md#视频入库与播放) · [GIF 播放与导出](GUIDE.md#gif-动图) · [各类媒体支持哪些操作](GUIDE.md#媒体能力对照)
 
