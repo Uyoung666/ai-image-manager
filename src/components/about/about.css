@@ -98,7 +98,9 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: 0 0;
+  object-position: left 45%;
+  transform: scale(1.2);
+  transform-origin: left 30%;
   transition: all 500ms ease-in-out;
 }
 .about-creator[data-expanded="true"] .about-creator-cover {
@@ -117,8 +119,8 @@
   transform: scale(1.3);
 }
 .about-creator[data-expanded="true"] .about-creator-cover img {
-  object-position: center;
-  transform: scale(2.5);
+  object-position: left 33%;
+  transform: scale(1.32);
   transition-delay: 500ms;
 }
 .about-creator-panel {

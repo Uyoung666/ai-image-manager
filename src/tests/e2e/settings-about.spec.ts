@@ -203,6 +203,19 @@ for (const size of SIZES) {
         await creator.hover();
         await expect(creator).toHaveAttribute("data-expanded", "true");
         await page.waitForTimeout(1100);
+        const avatar = creator.locator(".about-creator-cover img");
+        await avatar.evaluate((image: HTMLImageElement) => image.decode());
+        const framing = await avatar.evaluate((image) => {
+          const cover = image.parentElement as HTMLButtonElement;
+          const bounds = image.getBoundingClientRect();
+          return {
+            width: bounds.width / cover.clientWidth,
+            height: bounds.height / cover.clientHeight,
+          };
+        });
+        // Keep both eyes and the nose inside the expanded portrait.
+        expect(framing.width).toBeCloseTo(framing.height, 1);
+        expect(framing.width).toBeLessThanOrEqual(1.5);
         if (theme === "dark") {
           await expectDarkCreatorPalette();
         }

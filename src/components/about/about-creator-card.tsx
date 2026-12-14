@@ -4,7 +4,7 @@ import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { openExternalLink } from "@/actions/shell";
-import avatar from "@/assets/about/github-avatar.png";
+import avatar from "@/assets/about/github-avatar.jpg";
 import { SignatureArtwork } from "@/components/signature-artwork";
 import {
   Tooltip,
@@ -87,9 +87,9 @@ export function AboutCreatorCard() {
             <img
               alt=""
               draggable={false}
-              height={512}
+              height={4032}
               src={avatar}
-              width={512}
+              width={3024}
             />
           </button>
         </TooltipTrigger>
