@@ -52,7 +52,7 @@ function AboutSettingsPage() {
     undefined
   );
   const scrollRef = useRef<HTMLDivElement>(null);
-  useRouteScrollRestoration(scrollRef);
+  useRouteScrollRestoration(scrollRef, { restoreReady: true });
 
   useEffect(() => {
     ipc.client.app.appVersion({}).then((v) => setAppVersion(v as string));

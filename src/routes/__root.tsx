@@ -300,8 +300,10 @@ export function RootSurface({
     <SidebarFilterProvider>
       <ImportDropProvider>
         <BrowseSessionProvider>
-          {pathname === "/whats-new" ? (
-            <StandaloneLayout>{children}</StandaloneLayout>
+          {pathname === "/whats-new" || pathname === "/inspiration" ? (
+            <StandaloneLayout inspiration={pathname === "/inspiration"}>
+              {children}
+            </StandaloneLayout>
           ) : (
             <BaseLayout>{children}</BaseLayout>
           )}
@@ -311,14 +313,28 @@ export function RootSurface({
   );
 }
 
-function StandaloneLayout({ children }: { children: React.ReactNode }) {
+function StandaloneLayout({
+  children,
+  inspiration,
+}: {
+  children: React.ReactNode;
+  inspiration: boolean;
+}) {
   return (
-    <div className="flex h-dvh min-h-0 min-w-0 flex-col overflow-hidden bg-background">
+    <div
+      className="flex h-dvh min-h-0 min-w-0 flex-col overflow-hidden bg-background"
+      data-surface={inspiration ? "app" : undefined}
+    >
       <DragWindowRegion
         actions={<UpdateHeaderControl />}
         title="AI Image Manager"
       />
-      <main className="min-h-0 min-w-0 flex-1 overflow-hidden">{children}</main>
+      <main
+        className="min-h-0 min-w-0 flex-1 overflow-hidden"
+        data-surface={inspiration ? "content" : undefined}
+      >
+        {children}
+      </main>
     </div>
   );
 }

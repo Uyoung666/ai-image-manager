@@ -54,6 +54,16 @@ function ImportDropProbe() {
 }
 
 describe("RootSurface", () => {
+  it("keeps the inspiration content in the interactive theme workspace", () => {
+    render(
+      <RootSurface pathname="/inspiration">
+        <div />
+      </RootSurface>
+    );
+    const main = screen.getByRole("main");
+    expect(main).toHaveAttribute("data-surface", "content");
+    expect(main.closest('[data-surface="app"]')).not.toBeNull();
+  });
   it("supports an old browse consumer while the layout has switched to whats-new", () => {
     render(
       <RootSurface pathname="/whats-new">
@@ -72,7 +82,13 @@ describe("RootSurface", () => {
     fireEvent.click(screen.getByRole("button", { name: "empty" }));
     // Verify the in-memory cache survives, not just sessionStorage restoration.
     sessionStorage.clear();
-    for (const pathname of ["/whats-new", "/", "/people", "/albums/1"]) {
+    for (const pathname of [
+      "/whats-new",
+      "/inspiration",
+      "/",
+      "/people",
+      "/albums/1",
+    ]) {
       view.rerender(
         <RootSurface pathname={pathname}>
           <BrowseProbe />

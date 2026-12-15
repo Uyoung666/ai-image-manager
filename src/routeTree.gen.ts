@@ -14,6 +14,7 @@ import { Route as TrashRouteImport } from './routes/trash'
 import { Route as ShootingProjectsRouteImport } from './routes/shooting-projects'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as PeopleRouteImport } from './routes/people'
+import { Route as InspirationRouteImport } from './routes/inspiration'
 import { Route as DuplicatesRouteImport } from './routes/duplicates'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as CullRouteImport } from './routes/cull'
@@ -63,6 +64,11 @@ const SettingsRoute = SettingsRouteImport.update({
 const PeopleRoute = PeopleRouteImport.update({
   id: '/people',
   path: '/people',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InspirationRoute = InspirationRouteImport.update({
+  id: '/inspiration',
+  path: '/inspiration',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DuplicatesRoute = DuplicatesRouteImport.update({
@@ -198,6 +204,7 @@ export interface FileRoutesByFullPath {
   '/cull': typeof CullRouteWithChildren
   '/dashboard': typeof DashboardRoute
   '/duplicates': typeof DuplicatesRoute
+  '/inspiration': typeof InspirationRoute
   '/people': typeof PeopleRouteWithChildren
   '/settings': typeof SettingsRouteWithChildren
   '/shooting-projects': typeof ShootingProjectsRouteWithChildren
@@ -230,6 +237,7 @@ export interface FileRoutesByTo {
   '/cull': typeof CullRouteWithChildren
   '/dashboard': typeof DashboardRoute
   '/duplicates': typeof DuplicatesRoute
+  '/inspiration': typeof InspirationRoute
   '/people': typeof PeopleRouteWithChildren
   '/settings': typeof SettingsRouteWithChildren
   '/shooting-projects': typeof ShootingProjectsRouteWithChildren
@@ -263,6 +271,7 @@ export interface FileRoutesById {
   '/cull': typeof CullRouteWithChildren
   '/dashboard': typeof DashboardRoute
   '/duplicates': typeof DuplicatesRoute
+  '/inspiration': typeof InspirationRoute
   '/people': typeof PeopleRouteWithChildren
   '/settings': typeof SettingsRouteWithChildren
   '/shooting-projects': typeof ShootingProjectsRouteWithChildren
@@ -297,6 +306,7 @@ export interface FileRouteTypes {
     | '/cull'
     | '/dashboard'
     | '/duplicates'
+    | '/inspiration'
     | '/people'
     | '/settings'
     | '/shooting-projects'
@@ -329,6 +339,7 @@ export interface FileRouteTypes {
     | '/cull'
     | '/dashboard'
     | '/duplicates'
+    | '/inspiration'
     | '/people'
     | '/settings'
     | '/shooting-projects'
@@ -361,6 +372,7 @@ export interface FileRouteTypes {
     | '/cull'
     | '/dashboard'
     | '/duplicates'
+    | '/inspiration'
     | '/people'
     | '/settings'
     | '/shooting-projects'
@@ -394,6 +406,7 @@ export interface RootRouteChildren {
   CullRoute: typeof CullRouteWithChildren
   DashboardRoute: typeof DashboardRoute
   DuplicatesRoute: typeof DuplicatesRoute
+  InspirationRoute: typeof InspirationRoute
   PeopleRoute: typeof PeopleRouteWithChildren
   SettingsRoute: typeof SettingsRouteWithChildren
   ShootingProjectsRoute: typeof ShootingProjectsRouteWithChildren
@@ -436,6 +449,13 @@ declare module '@tanstack/react-router' {
       path: '/people'
       fullPath: '/people'
       preLoaderRoute: typeof PeopleRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/inspiration': {
+      id: '/inspiration'
+      path: '/inspiration'
+      fullPath: '/inspiration'
+      preLoaderRoute: typeof InspirationRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/duplicates': {
@@ -707,6 +727,7 @@ const rootRouteChildren: RootRouteChildren = {
   CullRoute: CullRouteWithChildren,
   DashboardRoute: DashboardRoute,
   DuplicatesRoute: DuplicatesRoute,
+  InspirationRoute: InspirationRoute,
   PeopleRoute: PeopleRouteWithChildren,
   SettingsRoute: SettingsRouteWithChildren,
   ShootingProjectsRoute: ShootingProjectsRouteWithChildren,

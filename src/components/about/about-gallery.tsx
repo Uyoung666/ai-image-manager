@@ -1,121 +1,218 @@
-import { useState } from "react";
+import { useLocation, useNavigate } from "@tanstack/react-router";
+import { ArrowRight, ArrowUpRight } from "lucide-react";
+import { type MotionValue, useTransform } from "motion/react";
+import { button as MotionButton } from "motion/react-m";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import image01 from "@/assets/about/01.webp";
-import image02 from "@/assets/about/02.webp";
-import image03 from "@/assets/about/03.webp";
-import image04 from "@/assets/about/04.webp";
-import image05 from "@/assets/about/05.webp";
-import { useReducedMotion } from "@/hooks/use-reduced-motion";
+import {
+  GestureGuide,
+  GuideHelp,
+  useGestureGuide,
+} from "@/components/inspiration/gesture-guide";
+import { Cover, SiteHint, useVisitSite } from "@/components/inspiration/site";
+import { useCoverFlow } from "@/components/inspiration/use-cover-flow";
+import { siteAt, sites } from "@/content/inspiration";
+import { useBrowseSession } from "@/contexts/BrowseSessionContext";
 
-const ARTWORKS = [image01, image02, image03, image04, image05].map(
-  (src, index) => ({
-    src,
-    id: String(index + 1).padStart(2, "0"),
-    altKey: `aboutArtwork${index + 1}`,
-    position: "50% 50%",
-  })
-);
-
-function Artwork({
-  src,
-  alt,
-  position,
+function FlowCover({
+  index,
+  flow,
+  hint,
+  guided,
 }: {
-  src: string;
-  alt: string;
-  position: string;
+  index: number;
+  flow: ReturnType<typeof useCoverFlow>;
+  hint: string;
+  guided: boolean;
 }) {
-  const [failed, setFailed] = useState(false);
   const { t } = useTranslation();
-  if (failed) {
-    return (
-      <span className="about-artwork-fallback">
-        {t("aboutImageUnavailable")}
-      </span>
-    );
-  }
+  const visit = useVisitSite();
+  const site = siteAt(index);
+  const active = flow.center === index;
+  const buffered = Math.abs(flow.center - index) > flow.radius;
+  const style = useCoverStyle(flow.cursor, index, flow.radius, flow.reduced);
   return (
-    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: onError handles failed image loading, not input interaction.
-    <img
-      alt={alt}
-      className="about-artwork"
-      decoding="async"
-      draggable={false}
-      height={1448}
-      onError={() => setFailed(true)}
-      src={src}
-      style={{ objectPosition: position }}
-      width={1086}
-    />
+    <SiteHint preview={!active} site={site}>
+      <MotionButton
+        aria-current={active ? "true" : undefined}
+        aria-describedby={active ? hint : undefined}
+        aria-hidden={buffered}
+        aria-label={t(active ? "inspiration.open" : "inspiration.show", {
+          name: site.name,
+        })}
+        className="about-gallery-card"
+        data-site={site.id}
+        inert={guided}
+        onClick={(event) => {
+          if (event.detail > 0 && flow.ignoreClick.current) {
+            return;
+          }
+          if (active) {
+            visit(site);
+          } else {
+            flow.settle(index);
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            event.preventDefault();
+            flow.step(event.key === "ArrowLeft" ? -1 : 1);
+          }
+        }}
+        style={style}
+        tabIndex={active ? 0 : -1}
+        type="button"
+      >
+        <Cover site={site} />
+      </MotionButton>
+    </SiteHint>
   );
+}
+
+function useCoverStyle(
+  cursor: MotionValue<number>,
+  index: number,
+  radius: number,
+  reduced: boolean
+) {
+  const delta = useTransform(cursor, (value) => index - value);
+  const distance = useTransform(delta, Math.abs);
+  const x = useTransform(
+    delta,
+    [-3, -2, -1, 0, 1, 2, 3],
+    ["-224%", "-162%", "-94%", "0%", "94%", "162%", "224%"]
+  );
+  const scale = useTransform(distance, [0, 1, 2, 3], [1, 0.86, 0.72, 0.62]);
+  const rotation = useTransform(
+    delta,
+    [-2, -1, 0, 1, 2],
+    [-38, -24, 0, 24, 38]
+  );
+  const filter = useTransform(
+    distance,
+    [0, 1, 2],
+    [
+      "brightness(1) blur(0px)",
+      "brightness(0.85) blur(0.5px)",
+      "brightness(0.65) blur(1.5px)",
+    ]
+  );
+  const opacity = useTransform(distance, [radius, radius + 0.7], [1, 0]);
+  const zIndex = useTransform(distance, (d) => Math.round(100 - d * 20));
+  return {
+    x,
+    scale,
+    rotateY: reduced ? 0 : rotation,
+    filter: reduced ? "none" : filter,
+    opacity,
+    zIndex,
+    transformPerspective: 750,
+  };
 }
 
 export function AboutGallery() {
   const { t } = useTranslation();
-  const reduceMotion = useReducedMotion();
-  const [selected, setSelected] = useState(2);
-  const [hovered, setHovered] = useState<number | null>(null);
-  const [focused, setFocused] = useState<number | null>(null);
-  const active = hovered ?? focused ?? selected;
+  const navigate = useNavigate();
+  const { getSession, saveSession } = useBrowseSession();
+  // The layout switch can mount About twice. Scope restoration to the history entry.
+  const entry = useLocation({ select: (location) => location.state.__TSR_key });
+  const sessionKey = `/settings/about/${entry}`;
+  const [saved] = useState(() => getSession(sessionKey).lastClickedIdx);
+  const [initial] = useState(() =>
+    saved >= 0 ? saved : Math.floor(Math.random() * sites.length)
+  );
+  const guide = useGestureGuide("gallery");
+  const flow = useCoverFlow(initial, guide.open ? guide.dismiss : undefined);
+  const { strip, center, radius } = flow;
+  const current = siteAt(center);
+  const visit = useVisitSite();
+  const hint = useId();
+  const more = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (saved >= 0) {
+      more.current?.focus({ preventScroll: true });
+    }
+  }, [saved]);
+  useLayoutEffect(() => {
+    const row = strip.current;
+    if (row?.contains(document.activeElement)) {
+      row
+        .querySelector<HTMLButtonElement>(`[data-site="${current.id}"]`)
+        ?.focus({ preventScroll: true });
+    }
+  }, [strip, current.id]);
 
   return (
     <section
       aria-label={t("aboutGalleryTitle")}
       className="about-gallery-section"
-      data-reduced-motion={reduceMotion}
+      data-reduced-motion={flow.reduced}
     >
-      <div className="flex min-w-0 items-center justify-between gap-3">
-        <h3 className="font-medium text-[12px] text-muted-foreground">
-          {t("aboutGalleryTitle")}
-        </h3>
-        <span
-          aria-hidden="true"
-          className="font-mono text-[10px] text-muted-foreground/60"
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-muted-foreground">
+        <div className="flex min-w-0 items-center gap-1">
+          <h3 className="font-medium text-[12px]">{t("aboutGalleryTitle")}</h3>
+          <GuideHelp guide={guide} />
+        </div>
+        <button
+          className="inline-flex cursor-pointer items-center gap-1 rounded-sm py-1 text-[12px] hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+          data-testid="inspiration-more"
+          onClick={() => {
+            if (guide.open) {
+              guide.dismiss();
+            }
+            saveSession(sessionKey, { lastClickedIdx: sites.indexOf(current) });
+            navigate({
+              to: "/inspiration",
+              state: { inspirationFromAbout: true },
+            });
+          }}
+          ref={more}
+          type="button"
         >
-          {ARTWORKS[selected].id} / 05
-        </span>
+          {t("inspiration.more")} <ArrowRight aria-hidden="true" size={13} />
+        </button>
       </div>
-      <div className="about-gallery" data-testid="about-gallery">
-        {ARTWORKS.map((artwork, index) => (
+      <span className="sr-only" id={hint}>
+        {t("inspiration.keys")}
+      </span>
+      <div
+        className="about-gallery"
+        data-testid="about-gallery"
+        ref={strip}
+        {...flow.handlers}
+      >
+        <GestureGuide guide={guide} />
+        {Array.from(
+          { length: radius * 2 + 3 },
+          (_, i) => center - radius - 1 + i
+        ).map((index) => (
+          <FlowCover
+            flow={flow}
+            guided={guide.open}
+            hint={hint}
+            index={index}
+            key={index}
+          />
+        ))}
+      </div>
+      <div aria-live="polite" className="flex min-w-0 justify-center">
+        <SiteHint site={current}>
           <button
-            aria-label={t("aboutSelectArtwork", {
-              number: index + 1,
-              description: t(artwork.altKey),
-            })}
-            aria-pressed={selected === index}
-            className="about-gallery-card"
-            data-active={active === index}
-            key={artwork.id}
-            onBlur={() => setFocused(null)}
-            onClick={() => setSelected(index)}
-            onFocus={(event) => {
-              setFocused(index);
-              setHovered(null);
-              // Only scroll the internal strip, never the settings page.
-              const strip = event.currentTarget.parentElement;
-              if (strip && strip.scrollWidth > strip.clientWidth) {
-                const left = event.currentTarget.offsetLeft - strip.offsetLeft;
-                strip.scrollLeft = Math.max(
-                  0,
-                  left -
-                    (strip.clientWidth - event.currentTarget.clientWidth) / 2
-                );
-              }
-            }}
-            onMouseEnter={() => setHovered(index)}
-            onMouseLeave={() => setHovered(null)}
+            className="inline-flex min-w-0 cursor-pointer items-center gap-1 rounded-sm font-medium text-[13px] text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-primary"
+            data-testid="inspiration-current"
+            onClick={() => visit(current)}
             type="button"
           >
-            <Artwork
-              alt={t(artwork.altKey)}
-              position={artwork.position}
-              src={artwork.src}
-            />
-            <span aria-hidden="true" className="about-artwork-number">
-              {artwork.id}
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              {current.name}
             </span>
+            <ArrowUpRight
+              aria-hidden="true"
+              className="shrink-0 text-muted-foreground"
+              size={14}
+            />
           </button>
-        ))}
+        </SiteHint>
       </div>
     </section>
   );

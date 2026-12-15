@@ -1,14 +1,30 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AboutAuthor } from "@/components/about/about-author";
 import { AboutGallery } from "@/components/about/about-gallery";
+import { siteAt, sites } from "@/content/inspiration";
 import { UiPreferencesContext } from "@/contexts/ui-preferences-context";
+import { InspirationPage } from "@/routes/inspiration";
 import { Route } from "@/routes/settings.about";
 
 const DEPENDENCIES_LABEL = /settingsDependencies/;
 
-const mocks = vi.hoisted(() => ({ version: vi.fn(), confetti: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  version: vi.fn(),
+  confetti: vi.fn(),
+  open: vi.fn(),
+  navigate: vi.fn(),
+  error: vi.fn(),
+  back: vi.fn(),
+  save: vi.fn(),
+}));
 vi.mock("@/ipc/manager", () => ({
   ipc: { client: { app: { appVersion: mocks.version } } },
 }));
@@ -24,64 +40,137 @@ vi.mock("@/components/SignatureOverlay", () => ({
 }));
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
-  useNavigate: () => vi.fn(),
+  useNavigate: () => mocks.navigate,
+  useRouter: () => ({ history: { back: mocks.back, canGoBack: () => true } }),
+  useLocation: ({
+    select,
+  }: {
+    select: (location: {
+      state: { __TSR_key: string; inspirationFromAbout: boolean };
+    }) => unknown;
+  }) =>
+    select({ state: { __TSR_key: "about-entry", inspirationFromAbout: true } }),
 }));
-vi.mock("@/actions/shell", () => ({ openExternalLink: vi.fn() }));
+vi.mock("@/actions/shell", () => ({ openExternalLink: mocks.open }));
+vi.mock("sonner", () => ({ toast: { error: mocks.error } }));
+vi.mock("@/contexts/BrowseSessionContext", () => ({
+  useBrowseSession: () => ({
+    getSession: () => ({ lastClickedIdx: 0 }),
+    saveSession: mocks.save,
+  }),
+}));
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.setItem("inspiration.guide.gallery", "seen");
+  localStorage.setItem("inspiration.guide.space", "seen");
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe = vi.fn();
+      disconnect = vi.fn();
+      unobserve = vi.fn();
+    }
+  );
+  mocks.open.mockResolvedValue(undefined);
   mocks.version.mockResolvedValue("2.2.2");
   mocks.confetti.mockReturnValue(null);
 });
 
 describe("about gallery", () => {
-  it("starts with artwork 3 and restores the selection after hover and focus", () => {
-    render(<AboutGallery />);
-    const cards = within(screen.getByTestId("about-gallery")).getAllByRole(
-      "button"
-    );
-    expect(cards[2]).toHaveAttribute("aria-pressed", "true");
-    fireEvent.mouseEnter(cards[0]);
-    expect(cards[0]).toHaveAttribute("data-active", "true");
-    fireEvent.mouseLeave(cards[0]);
-    expect(cards[2]).toHaveAttribute("data-active", "true");
-    fireEvent.click(cards[4]);
-    fireEvent.focus(cards[4]);
-    fireEvent.mouseEnter(cards[0]);
-    expect(cards[0]).toHaveAttribute("data-active", "true");
-    fireEvent.mouseLeave(cards[0]);
-    fireEvent.blur(cards[4]);
-    fireEvent.focus(cards[1]);
-    expect(cards[1]).toHaveAttribute("data-active", "true");
-    fireEvent.blur(cards[1]);
-    expect(cards[4]).toHaveAttribute("data-active", "true");
-    expect(cards[4]).toHaveAttribute("aria-pressed", "true");
+  it("dismisses a first-use guide with Escape before navigating back", () => {
+    localStorage.removeItem("inspiration.guide.space");
+    const view = render(<InspirationPage />);
+    expect(screen.getByTestId("space-guide")).toBeVisible();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(mocks.back).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("space-guide")).toBeNull();
+    view.unmount();
+    render(<InspirationPage />);
+    expect(screen.queryByTestId("space-guide")).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(mocks.back).toHaveBeenCalledOnce();
   });
-
-  it("selects with Enter and Space without opening another view", async () => {
+  function gallery() {
+    render(
+      <UiPreferencesContext.Provider
+        value={{ reduceMotion: true, setReduceMotion: async () => undefined }}
+      >
+        <AboutGallery />
+      </UiPreferencesContext.Provider>
+    );
+    return within(screen.getByTestId("about-gallery"));
+  }
+  it("centers a side cover without opening it and keeps the selected link accessible offline", () => {
+    const row = gallery();
+    const cards = row.getAllByRole("button");
+    expect(cards).toHaveLength(5);
+    fireEvent.mouseEnter(cards[3]);
+    expect(cards[2]).toHaveAttribute("aria-current", "true");
+    fireEvent.click(cards[3]);
+    expect(mocks.open).not.toHaveBeenCalled();
+    expect(cards[3]).toHaveAttribute("aria-current", "true");
+    const image = cards[3].querySelector("img");
+    if (!image) {
+      throw new Error("Missing cover");
+    }
+    fireEvent.error(image);
+    expect(cards[3]).toHaveTextContent("Unsplash");
+    fireEvent.click(cards[3]);
+    expect(mocks.open).toHaveBeenCalledWith("https://unsplash.com/t/nature");
+    fireEvent.click(screen.getByTestId("inspiration-more"));
+    expect(mocks.save).toHaveBeenCalledWith("/settings/about/about-entry", {
+      lastClickedIdx: 1,
+    });
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ to: "/inspiration" })
+    );
+  });
+  it("wraps keyboard focus and opens only on activation", async () => {
     const user = userEvent.setup();
-    render(<AboutGallery />);
-    const cards = within(screen.getByTestId("about-gallery")).getAllByRole(
-      "button"
+    const row = gallery();
+    row.getAllByRole("button")[2].focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(document.activeElement).toHaveAttribute("data-site", "nasa");
+    await user.keyboard("{ArrowRight}");
+    expect(document.activeElement).toHaveAttribute("data-site", "behance");
+    expect(mocks.open).not.toHaveBeenCalled();
+    await user.keyboard("{Enter} ");
+    expect(mocks.open).toHaveBeenCalledTimes(2);
+    expect(mocks.open).toHaveBeenCalledWith(sites[0].url);
+    expect(siteAt(2 * sites.length)).toBe(sites[0]);
+    expect(siteAt(-sites.length - 1)).toBe(sites.at(-1));
+  });
+  it("filters by theme or category, handles external failures and returns with Escape", async () => {
+    render(<InspirationPage />);
+    const list = within(screen.getByTestId("inspiration-sites"));
+    expect(list.getAllByRole("button")).toHaveLength(11);
+    const heading = screen.getByRole("heading", { name: "inspiration.browse" });
+    heading.scrollIntoView = vi.fn();
+    fireEvent.click(
+      screen.getByRole("button", { name: "inspiration.collection.light" })
     );
-    await user.tab();
-    expect(cards[0]).toHaveFocus();
-    await user.keyboard("{Enter}");
-    expect(cards[0]).toHaveAttribute("aria-pressed", "true");
-    await user.tab();
-    await user.keyboard(" ");
-    expect(cards[1]).toHaveAttribute("aria-pressed", "true");
+    expect(list.getAllByRole("button")).toHaveLength(3);
+    expect(list.getByText("NASA Webb")).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: "inspiration.category.art" })
+    );
+    expect(list.getAllByRole("button")).toHaveLength(3);
+    mocks.open.mockRejectedValueOnce(new Error("failed"));
+    fireEvent.click(list.getByText("The Met"));
+    await waitFor(() =>
+      expect(mocks.error).toHaveBeenCalledWith("aboutOpenFailed")
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "inspiration.category.all" })
+    );
+    expect(list.getAllByRole("button")).toHaveLength(11);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(mocks.back).toHaveBeenCalledOnce();
   });
-
-  it("replaces a failed image without losing its selection control", () => {
-    render(<AboutGallery />);
-    fireEvent.error(screen.getAllByRole("img")[2]);
-    expect(screen.getByText("aboutImageUnavailable")).toBeVisible();
-    expect(
-      within(screen.getByTestId("about-gallery")).getAllByRole("button")
-    ).toHaveLength(5);
-  });
-
   it("applies reduced motion to both gallery and author", () => {
     const { container } = render(
       <UiPreferencesContext.Provider
