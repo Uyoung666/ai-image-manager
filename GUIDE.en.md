@@ -1,8 +1,8 @@
 # AI Image Manager User Guide
 
-[简体中文](GUIDE.md) · **English**　|　[Project home](README.en.md) · [Download](https://github.com/Uyoung666/ai-image-manager/releases/latest) · [v2.3.0 release notes](https://github.com/Uyoung666/ai-image-manager/releases/tag/v2.3.0)
+[简体中文](GUIDE.md) · **English**　|　[Project home](README.en.md) · [Download](https://github.com/Uyoung666/ai-image-manager/releases/latest) · [Release notes](https://github.com/Uyoung666/ai-image-manager/releases)
 
-This guide covers v2.3.0 for Windows. Choose a starting point.
+This guide covers v2.3.1 for Windows. Choose a starting point.
 
 | Start here | What you'll do |
 | --- | --- |
@@ -348,7 +348,7 @@ SigLIP uses normalized 768-dimensional vectors to compare images and text. Two c
 
 ### Custom AI models
 
-Version 2.3.0 uses SigLIP v1. There is no user control to import or switch models. Dropping a file into `models` does not activate it. Each model requires compatible preprocessing, an index and calibrated similarity thresholds.
+Version 2.3.1 uses SigLIP v1. There is no user control to import or switch models. Dropping a file into `models` does not activate it. Each model requires compatible preprocessing, an index and calibrated similarity thresholds.
 
 ## Tag management
 
@@ -463,7 +463,7 @@ The scope is all photos or the current folder and its subfolders; search, tag an
 Open a sequence to:
 
 - Expand all frames
-- Play the sequence
+- Play the sequence and press `Space` or click Pause to inspect a frame. The current frame stays visible until the next one is ready. When paused, the preview stays visible while the original loads.
 - Select or accept a recommended representative photo
 - Reorder frames
 - Split the sequence from a selected frame
@@ -849,6 +849,12 @@ Update checks and downloads contact GitHub using the Windows system proxy. If a 
 ### About
 
 About shows the version, license, author, and open-source dependencies. Third-party model licenses are listed in [THIRD_PARTY_MODEL_NOTICES.md](THIRD_PARTY_MODEL_NOTICES.md).
+
+Under **Settings → About → Fragments of inspiration**, drag left or right, or focus a cover and use the arrow keys. Click the center cover or press `Enter` to open the site in your browser. The guide appears on your first visit. Select **How to explore** to see it again.
+
+Select **Explore more** to browse all 11 sites in the inspiration space and filter by collection or category. Select **Back to About** in the top left or press `Esc` to return.
+
+Hover over either row of **Open Source Dependencies** to pause that row, or click Pause to stop both. Turn on **Reduce motion** for a static list.
 
 ## Privacy, network, and diagnostics
 
