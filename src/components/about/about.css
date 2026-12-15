@@ -446,6 +446,55 @@
   outline: 2px solid var(--primary);
   outline-offset: 3px;
 }
+.about-dependency-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.about-dependency-marquee {
+  --fade: min(8%, 48px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  overflow: clip;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--fade),
+    black calc(100% - var(--fade)),
+    transparent
+  );
+}
+.about-dependency-track {
+  /* Each half covers the viewport, including its share of the seam gap. */
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  width: max-content;
+  min-width: 200%;
+  animation: about-dependency-scroll 36s linear infinite;
+}
+.about-dependency-track:last-child {
+  animation-duration: 42s;
+  animation-direction: reverse;
+}
+.about-dependency-track .about-dependency-list {
+  flex-wrap: nowrap;
+  justify-content: space-around;
+  padding-inline: 5px;
+  white-space: nowrap;
+}
+.about-dependency-track:hover,
+.about-dependency-marquee[data-paused="true"] .about-dependency-track {
+  animation-play-state: paused;
+}
+@keyframes about-dependency-scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
 .about-crowd-stage {
   position: relative;
   min-width: 0;

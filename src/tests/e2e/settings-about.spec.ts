@@ -414,6 +414,99 @@ for (const size of SIZES) {
     }
   });
 }
+for (const size of SIZES) {
+  test(`dependency marquee fits ${size.width}x${size.height} at ${size.zoom}`, async () => {
+    await app.evaluate(({ BrowserWindow }, b) => {
+      const w = BrowserWindow.getAllWindows()[0];
+      w.webContents.setZoomFactor(b.zoom);
+      w.setContentSize(b.width, b.height);
+    }, size);
+    await page.mouse.move(0, 0);
+    await navigate("/settings/about");
+    await page.locator(".about-crowd-section").waitFor();
+    await page.evaluate(
+      (dark) => {
+        document.documentElement.classList.toggle("dark", dark);
+        document.documentElement.classList.toggle("light", !dark);
+      },
+      size.width === 900 || size.zoom > 1
+    );
+    const viewport = page.locator("#about-dependencies");
+    const section = viewport.locator("..");
+    const tracks = viewport.locator(".about-dependency-track");
+    const toggle = section.getByRole("button");
+    await section.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await expect(toggle).toBeInViewport();
+    await expect(tracks).toHaveCount(2);
+    await expect(viewport.getByRole("listitem")).toHaveCount(14);
+    await expect(tracks.first()).toHaveCSS("animation-play-state", "running");
+    await expect(tracks.first()).toHaveCSS("animation-duration", "36s");
+    await expect(tracks.first()).toHaveCSS("animation-direction", "normal");
+    await expect(tracks.last()).toHaveCSS("animation-duration", "42s");
+    await expect(tracks.last()).toHaveCSS("animation-direction", "reverse");
+    await noOverflow();
+    await capture(`dependencies-${size.width}-${size.zoom}.png`);
+    const height = await section.evaluate((el) => el.clientHeight);
+    expect(height).toBeGreaterThanOrEqual(110);
+    expect(height).toBeLessThanOrEqual(130);
+    for (const track of await tracks.all()) {
+      const seam = await track.evaluate((el) => {
+        const [original, copy] = Array.from(el.children);
+        const a = original.getBoundingClientRect();
+        const b = copy.getBoundingClientRect();
+        return {
+          // Compare layout widths before the fractional animation transform.
+          width: original.clientWidth,
+          viewportWidth: el.parentElement?.clientWidth ?? 0,
+          offset: b.left - a.left - el.getBoundingClientRect().width / 2,
+          matches: original.textContent === copy.textContent,
+        };
+      });
+      expect(seam.matches).toBe(true);
+      expect(seam.width).toBeGreaterThanOrEqual(seam.viewportWidth);
+      expect(Math.abs(seam.offset)).toBeLessThan(1);
+    }
+    // Target the stationary viewport so the pointer lands on the moving row.
+    const { width, height: rowsHeight } = await viewport.evaluate((el) => ({
+      width: el.clientWidth,
+      height: el.clientHeight,
+    }));
+    const hoverRow = (fraction: number) =>
+      viewport.hover({ position: { x: width / 2, y: rowsHeight * fraction } });
+    await hoverRow(0.25);
+    await expect(tracks.first()).toHaveCSS("animation-play-state", "paused");
+    await expect(tracks.last()).toHaveCSS("animation-play-state", "running");
+    await hoverRow(0.75);
+    await expect(tracks.first()).toHaveCSS("animation-play-state", "running");
+    await expect(tracks.last()).toHaveCSS("animation-play-state", "paused");
+    await hoverRow(0.5);
+    await expect(tracks.first()).toHaveCSS("animation-play-state", "running");
+    await expect(tracks.last()).toHaveCSS("animation-play-state", "running");
+    await toggle.press("Space");
+    await hoverRow(0.25);
+    await page.mouse.move(0, 0);
+    await expect(tracks.first()).toHaveCSS("animation-play-state", "paused");
+    await expect(tracks.last()).toHaveCSS("animation-play-state", "paused");
+    await toggle.press("Enter");
+    await expect(tracks.first()).toHaveCSS("animation-play-state", "running");
+    await expect(tracks.last()).toHaveCSS("animation-play-state", "running");
+    if (size.width === 720) {
+      await page.locator("main h2").scrollIntoViewIfNeeded();
+      await expect(tracks.first()).toHaveCSS("animation-play-state", "paused");
+    }
+    try {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await expect(tracks).toHaveCount(0);
+      await expect(toggle).toHaveCount(0);
+      await expect(viewport.locator("li")).toHaveCount(14);
+      await expect(viewport.getByRole("list")).toHaveCSS("flex-wrap", "wrap");
+      await noOverflow();
+    } finally {
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+    }
+  });
+}
+
 test("ocean renders inspiration navigation and the site directory above its backdrop", async () => {
   await app.evaluate(({ BrowserWindow }) => {
     const w = BrowserWindow.getAllWindows()[0];

@@ -1,5 +1,4 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ChevronDown } from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -9,6 +8,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { AboutDependencies } from "@/components/about/about-dependencies";
 import { AboutGallery } from "@/components/about/about-gallery";
 import { AboutProductCard } from "@/components/about/about-product-card";
 import "@/components/about/about.css";
@@ -20,30 +20,12 @@ import { SettingsPageShell } from "@/components/settings/settings-page-shell";
 import { useRouteScrollRestoration } from "@/hooks/useRouteScrollRestoration";
 import { ipc } from "@/ipc/manager";
 
-const DEPENDENCIES = [
-  { name: "Electron", version: "41" },
-  { name: "React", version: "19" },
-  { name: "Vite", version: "8" },
-  { name: "TypeScript", version: "6" },
-  { name: "Tailwind CSS", version: "4" },
-  { name: "TanStack Router", version: "1" },
-  { name: "TanStack Query", version: "5" },
-  { name: "Drizzle ORM", version: "0.44" },
-  { name: "better-sqlite3", version: "12" },
-  { name: "Sharp", version: "0.34" },
-  { name: "ONNX Runtime", version: "1.26" },
-  { name: "LanceDB", version: "0.18" },
-  { name: "i18next", version: "26" },
-  { name: "GSAP", version: "3" },
-];
-
 const EASTER_EGG_CLICKS = 7;
 const AboutCrowd = lazy(() => import("@/components/about/about-crowd"));
 
 function AboutSettingsPage() {
   const { t } = useTranslation();
   const [appVersion, setAppVersion] = useState("");
-  const [depsExpanded, setDepsExpanded] = useState(false);
   const [confettiActive, setConfettiActive] = useState(false);
   const [signatureActive, setSignatureActive] = useState(false);
   const [easterEggFound, setEasterEggFound] = useState(false);
@@ -117,49 +99,7 @@ function AboutSettingsPage() {
           </div>
         </div>
         <AboutGallery />
-
-        {/* Dependencies (collapsible) */}
-        <section className="space-y-3">
-          <button
-            aria-controls="about-dependencies"
-            aria-expanded={depsExpanded}
-            className="flex w-full items-center gap-1.5 text-left font-semibold text-[14px] text-foreground hover:text-foreground/80"
-            onClick={() => setDepsExpanded(!depsExpanded)}
-            type="button"
-          >
-            <ChevronDown
-              className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${
-                depsExpanded ? "" : "-rotate-90"
-              }`}
-            />
-            <span>{t("settingsDependencies")}</span>
-            <span className="font-normal text-[11px] text-muted-foreground/50">
-              ({DEPENDENCIES.length})
-            </span>
-          </button>
-          {depsExpanded && (
-            <div
-              className="min-w-0 rounded-[8px] border border-border bg-secondary p-3 min-[480px]:p-4"
-              id="about-dependencies"
-            >
-              <div className="space-y-1">
-                {DEPENDENCIES.map((dep) => (
-                  <div
-                    className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-0.5"
-                    key={dep.name}
-                  >
-                    <span className="text-[12px] text-muted-foreground/80">
-                      {dep.name}
-                    </span>
-                    <span className="font-mono text-[11px] text-muted-foreground/50">
-                      v{dep.version}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
+        <AboutDependencies />
         <Suspense fallback={<div className="h-[220px]" />}>
           <AboutCrowd />
         </Suspense>

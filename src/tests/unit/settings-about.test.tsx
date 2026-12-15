@@ -8,6 +8,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AboutAuthor } from "@/components/about/about-author";
+import { AboutDependencies } from "@/components/about/about-dependencies";
 import { AboutGallery } from "@/components/about/about-gallery";
 import { siteAt, sites } from "@/content/inspiration";
 import { UiPreferencesContext } from "@/contexts/ui-preferences-context";
@@ -66,6 +67,13 @@ afterEach(() => {
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.setItem("inspiration.guide.gallery", "seen");
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe = vi.fn();
+      disconnect = vi.fn();
+    }
+  );
   localStorage.setItem("inspiration.guide.space", "seen");
   vi.stubGlobal(
     "ResizeObserver",
@@ -224,7 +232,7 @@ describe("about author", () => {
   });
 });
 
-it("keeps the version easter egg and accessible dependency disclosure", async () => {
+it("keeps the version easter egg and shows dependencies without expanding", async () => {
   const Page = Route.options.component;
   if (!Page) {
     throw new Error("About route is missing");
@@ -239,10 +247,41 @@ it("keeps the version easter egg and accessible dependency disclosure", async ()
   expect(mocks.confetti.mock.lastCall?.[0].active).toBe(false);
   fireEvent.click(version);
   expect(mocks.confetti.mock.lastCall?.[0].active).toBe(true);
-  const deps = screen.getByRole("button", {
-    name: DEPENDENCIES_LABEL,
-  });
-  fireEvent.click(deps);
-  expect(deps).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByText("Electron")).toBeVisible();
+  const deps = within(screen.getByRole("region", { name: DEPENDENCIES_LABEL }));
+  expect(deps.getByRole("heading")).toHaveTextContent("(14)");
+  expect(deps.queryByRole("button", { name: DEPENDENCIES_LABEL })).toBeNull();
+  const lists = deps.getAllByRole("list");
+  expect(lists).toHaveLength(2);
+  for (const list of lists) {
+    expect(within(list).getAllByRole("listitem")).toHaveLength(7);
+  }
+  const labels = deps.getAllByRole("listitem").map((item) => item.textContent);
+  expect(new Set(labels).size).toBe(14);
+  expect(labels).toContain("Electron v41");
+  expect(labels).toContain("GSAP v3");
+});
+
+it("pauses and resumes the dependency rows from the keyboard", async () => {
+  const user = userEvent.setup();
+  render(<AboutDependencies />);
+  const toggle = screen.getByRole("button", { name: "pause" });
+  await user.tab();
+  expect(toggle).toHaveFocus();
+  await user.keyboard(" ");
+  expect(toggle).toHaveAccessibleName("play");
+  await user.keyboard("{Enter}");
+  expect(toggle).toHaveAccessibleName("pause");
+});
+
+it("shows a single complete static list when the app reduces motion", () => {
+  render(
+    <UiPreferencesContext.Provider
+      value={{ reduceMotion: true, setReduceMotion: async () => undefined }}
+    >
+      <AboutDependencies />
+    </UiPreferencesContext.Provider>
+  );
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.getAllByRole("list", { hidden: true })).toHaveLength(1);
+  expect(screen.getAllByRole("listitem")).toHaveLength(14);
 });
