@@ -1,0 +1,22 @@
+# 灵感空间封面来源
+
+以下图片作为站点内容示例，本地裁切并编码为 WebP。站名用于指明链接目的地，封面不代表站点背书。
+
+| 文件 | 作品及来源 | 使用依据 |
+| --- | --- | --- |
+| met、time | 葛饰北斋 [《神奈川冲浪里》](https://www.metmuseum.org/art/collection/search/45434)，The Metropolitan Museum of Art，DP130155 | 馆方标注 Public Domain，Open Access |
+| arts | Vincent van Gogh，[Self-Portrait with a Straw Hat](https://www.metmuseum.org/art/collection/search/436532)，The Metropolitan Museum of Art，DT1502_cropped2 | 馆方标注 Public Domain，Open Access。用作艺术探索示例 |
+| unsplash、light | Luca Bravo，[Boathouse on a mountain lake](https://unsplash.com/photos/brown-house-near-body-of-water-zAjdgNXsMeg) | [Unsplash License](https://unsplash.com/license) |
+| nasa | NASA, ESA, CSA, STScI，[Cosmic Cliffs in the Carina Nebula](https://science.nasa.gov/asset/webb/cosmic-cliffs-in-the-carina-nebula-nircam-image/) | [NASA 图像使用指南](https://www.nasa.gov/nasa-brand-center/images-and-media/)，科学影像介绍 |
+| commons | NASA / Apollo 17 crew，[The Blue Marble](https://commons.wikimedia.org/wiki/File:The_Earth_seen_from_Apollo_17.jpg) | Public Domain，NASA |
+
+## 原创插画
+
+以下封面使用内置 ImageGen 生成，仅供本项目表现各站点的创作领域。worlds 取自 artstation 的横向构图。
+
+- **behance** — One original striking full-bleed artwork for a curated design gallery. Vertical 3:4 format, no border, no mockup, no logo, no lettering, no text. Crisp bold focal point that reads well at thumbnail size. Experimental graphic design poster. Cropped monochrome sculptural classical marble head in profile with a horizontal slice displaced across the eyes, an oversized saturated electric cobalt blue circle behind it on warm ivory paper, small black geometric forms. Swiss graphic precision, fine photocopy grain, stark contrasts, edge-to-edge art direction.
+- **dribbble** — One original striking full-bleed artwork for a curated design gallery. Vertical 3:4 format, no border, no mockup, no logo, no lettering, no text. Crisp bold focal point that reads well at thumbnail size. A playful polished 3D illustration. A salmon pink rounded retro roller skate with four red-orange wheels, ivory laces and small ivory wings, floating diagonally against soft pastel pink, warm orange accents, tactile matte vinyl and polished metal, studio soft shadows, energetic and whimsical.
+- **artstation** — One original striking full-bleed artwork for a curated design gallery. Vertical 3:4 format, no border, no mockup, no logo, no lettering, no text. Crisp bold focal point that reads well at thumbnail size. Epic digital concept painting, tiny traveler in a red cape on a jutting stone ledge looks at a colossal ancient floating stone ring above a turquoise waterfall canyon, dense pine trees and golden sunrise mist far below. Painterly atmospheric depth, chiaroscuro, stunning sense of scale, jade, deep teal and warm pale gold.
+- **awwwards** — One original striking full-bleed artwork for a curated design gallery. Vertical 3:4 format, no border, no mockup, no logo, no lettering, no text. Crisp bold focal point that reads well at thumbnail size. Avant garde web art direction, macro studio photograph of a single fluid loop of rippled liquid chrome reflecting white light and acidic chartreuse green streaks, jet black background. An extreme closeup graphic sculptural composition, bright faceted specular highlights with inky blacks. Ultra modern minimal.
+- **nice** — One original striking full-bleed artwork for a curated design gallery. Vertical 3:4 format, no border, no mockup, no logo, no lettering, no text. Crisp bold focal point that reads well at thumbnail size. Award-winning editorial screenprint illustration. A young adult woman in profile in a black-and-white striped shirt, with a magnificent huge black wavy hair mass, holding a giant vermilion flower against a flat butter-yellow sky. Oversized bold shapes, delightful midcentury character, playful hand-painted silhouette edges and visible risograph textures.
+- **zcool** — One original striking full-bleed artwork for a curated design gallery. Vertical 3:4 format, no border, no mockup, no logo, no lettering, no text. Crisp bold focal point that reads well at thumbnail size. Contemporary Chinese illustration, a large elegant red-crowned white crane soaring diagonally across a fiery vermilion sunset disc framed by dark, layered pine-covered misty ink mountains, slender gold clouds. Dramatic expressive ink brushwork on rich vermilion traditional paper, warm ivory wings, sophisticated refined limited palette.
