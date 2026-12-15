@@ -298,6 +298,7 @@ test("official signed Japanese package installs, upgrades, survives restart and 
         "/settings/appearance",
         "/settings/update",
         "/settings/about",
+        "/inspiration",
         "/",
       ]) {
         await requirePage().evaluate((to) => window.__e2eNavigate?.(to), route);

@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { type ElectronApplication, expect, type Page } from "@playwright/test";
+import sharp from "sharp";
+import { expectBackgroundWake } from "./helpers/ocean-wake";
 import { createTestRuntime, launchTestApp, test } from "./helpers/test-runtime";
 import { seedWanderLibrary } from "./helpers/wander";
 
@@ -59,7 +61,15 @@ test.beforeAll(async () => {
         for (const candidate of app.windows()) {
           if (
             !candidate.isClosed() &&
-            (await candidate.locator("main").count())
+            (await candidate
+              .locator("main")
+              .count()
+              .catch((error) => {
+                if (candidate.isClosed()) {
+                  return 0;
+                }
+                throw error;
+              }))
           ) {
             page = candidate;
             return true;
@@ -256,7 +266,218 @@ for (const size of SIZES) {
     }
   });
 }
+for (const size of SIZES) {
+  test(`inspiration fits ${size.width}x${size.height} at ${size.zoom}`, async () => {
+    await app.evaluate(({ BrowserWindow }, b) => {
+      const w = BrowserWindow.getAllWindows()[0];
+      w.webContents.setZoomFactor(b.zoom);
+      w.setContentSize(b.width, b.height);
+    }, size);
+    await navigate("/settings/appearance");
+    await page.getByRole("combobox", { name: LANGUAGE_LABEL }).click();
+    await page
+      .getByRole("option", {
+        name: size.width === 900 ? "English (en)" : "中文 (zh)",
+        exact: true,
+      })
+      .click();
+    await page.evaluate(
+      (dark) => {
+        document.documentElement.classList.toggle("dark", dark);
+        document.documentElement.classList.toggle("light", !dark);
+      },
+      size.width === 900 || size.zoom > 1
+    );
+    await page.mouse.move(0, 0);
+    const external: string[] = [];
+    const track = (request: import("@playwright/test").Request) => {
+      if (
+        request.url().startsWith("https:") &&
+        request.resourceType() === "image"
+      ) {
+        external.push(request.url());
+      }
+    };
+    page.on("request", track);
+    // In development, Vite also serves local assets over HTTP.
+    const offline = page.url().startsWith("file:");
+    if (offline) {
+      await page.context().setOffline(true);
+    }
+    try {
+      await navigate("/settings/about");
+      await page.locator(".about-crowd-section").waitFor();
+      const strip = page.getByTestId("about-gallery");
+      await strip.evaluate((node) => node.scrollIntoView({ block: "center" }));
+      const guide = page.getByTestId("gallery-guide");
+      if (size.width === 720 && size.zoom === 1) {
+        await expect(guide).toBeVisible();
+        await capture("inspiration-intro.png");
+        await guide.click();
+      }
+      await expect(guide).toHaveCount(0);
+      const selected = strip.locator('[aria-current="true"]');
+      const first = await selected.getAttribute("data-site");
+      await selected.press("ArrowRight");
+      await expect(selected).not.toHaveAttribute("data-site", first ?? "");
+      await page.waitForTimeout(500);
+      await expect(selected).toBeFocused();
+      const geometry = await selected.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const parent = el.parentElement?.getBoundingClientRect();
+        return {
+          ratio: box.width / box.height,
+          delta: parent
+            ? Math.abs((parent.left + parent.right - box.left - box.right) / 2)
+            : Number.POSITIVE_INFINITY,
+        };
+      });
+      expect(geometry.ratio).toBeCloseTo(0.75, 1);
+      expect(geometry.delta).toBeLessThan(2);
+      await noOverflow();
+      const name = `inspiration-${size.width}-${size.zoom}`;
+      await selected.evaluate((el) => el.blur());
+      await capture(`${name}-flow.png`);
+      if (size.width === 1280) {
+        const bounds = await selected.boundingBox();
+        if (!bounds) {
+          throw new Error("Missing center");
+        }
+        const x = bounds.x + bounds.width / 2;
+        const y = bounds.y + bounds.height / 2;
+        const previous = await selected.getAttribute("data-site");
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x - bounds.width, y, { steps: 10 });
+        await page.mouse.up();
+        await expect(selected).not.toHaveAttribute("data-site", previous ?? "");
+        await page.waitForTimeout(500);
+        const dragged = await selected.getAttribute("data-site");
+        await page.mouse.wheel(220, 0);
+        await expect(selected).not.toHaveAttribute("data-site", dragged ?? "");
+        await page.waitForTimeout(600);
+      }
+      const chosen = await selected.getAttribute("data-site");
+      const more = page.getByTestId("inspiration-more");
+      await more.scrollIntoViewIfNeeded();
+      const settingsScroll = page
+        .locator('[data-surface="settings-panel"]')
+        .locator("..");
+      const top = await settingsScroll.evaluate((el) => el.scrollTop);
+      await more.click();
+      const list = page.getByTestId("inspiration-sites");
+      await expect(list.getByRole("button")).toHaveCount(11);
+      await list.evaluate(async (el) => {
+        await Promise.all(
+          Array.from(el.querySelectorAll("img"), (i) => i.decode())
+        );
+      });
+      await expect(list.locator("img")).toHaveCount(11);
+      await noOverflow();
+      const spaceGuide = page.getByTestId("space-guide");
+      if (size.width === 720 && size.zoom === 1) {
+        await expect(spaceGuide).toBeVisible();
+        await capture("inspiration-space-intro.png");
+        await spaceGuide.click();
+      }
+      await expect(spaceGuide).toHaveCount(0);
+      await capture(`${name}-page.png`);
+      await page.locator('[data-collection="worlds"]').click();
+      await expect(list.getByRole("button")).toHaveCount(4);
+      await page.locator('[data-category="science"]').click();
+      await expect(list.getByRole("button")).toHaveCount(2);
+      await noOverflow();
+      await expect(page.getByTestId("inspiration-back")).toBeInViewport();
+      await page.getByTestId("space-help").click();
+      await expect(spaceGuide).toBeInViewport();
+      await page.keyboard.press("Escape");
+      await expect(spaceGuide).toHaveCount(0);
+      if (size.zoom === 1) {
+        await page.keyboard.press("Escape");
+      } else {
+        await page.getByTestId("inspiration-back").click();
+      }
+      await expect(selected).toHaveAttribute("data-site", chosen ?? "");
+      await expect(more).toBeFocused();
+      await expect
+        .poll(() => settingsScroll.evaluate((el) => el.scrollTop))
+        .toBeCloseTo(top, 0);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await expect(selected).toHaveCSS("filter", "none");
+      expect(external).toEqual([]);
+    } finally {
+      page.off("request", track);
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      if (offline) {
+        await page.context().setOffline(false);
+      }
+    }
+  });
+}
+test("ocean renders inspiration navigation and the site directory above its backdrop", async () => {
+  await app.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0];
+    w.webContents.setZoomFactor(1);
+    w.setContentSize(1280, 800);
+  });
+  await page.evaluate(() => {
+    localStorage.setItem("theme", "dark");
+    localStorage.setItem("lang", "zh");
+  });
+  await page.reload();
+  await page.waitForFunction(() => Boolean(window.__e2eNavigate));
+  await navigate("/settings/appearance");
+  await page.getByRole("combobox", { name: LANGUAGE_LABEL }).click();
+  await page.getByRole("option", { name: "中文 (zh)", exact: true }).click();
+  await navigate("/settings/plugins");
+  const toggle = page
+    .locator('[data-plugin-card-id="com.uyoung.theme.ascii-ocean"]')
+    .getByRole("checkbox");
+  await toggle.locator("..").click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-ascii-ocean",
+    "active"
+  );
+  try {
+    await navigate("/settings/about");
+    await page.getByTestId("inspiration-more").click();
+    const back = page.getByTestId("inspiration-back");
+    await expect(back).toBeInViewport();
+    await page.mouse.move(0, 0);
+    const guide = page.getByTestId("space-guide");
+    if (await guide.count()) {
+      await guide.click();
+    }
+    await back.evaluate((el) => el.focus());
+    await back.evaluate((el) => el.blur());
+    await capture("inspiration-ocean.png");
+    await expectBackgroundWake(page, 50, 340, "move");
+    await expectBackgroundWake(page, 1210, 400);
+    await expect(
+      page.getByTestId("inspiration-sites").getByRole("button")
+    ).toHaveCount(11);
+    // A backdrop with pointer-events:none can hide text even though the button is clickable.
+    const label = await sharp(await back.screenshot())
+      .greyscale()
+      .raw()
+      .toBuffer();
+    expect(label.some((value) => value > 160)).toBe(true);
+    await page.getByTestId("inspiration-scroll").evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await expect(back).toBeInViewport();
+    await capture("inspiration-ocean-directory.png");
+    await back.click();
+    await expect(page.getByTestId("about-gallery")).toBeVisible();
+  } finally {
+    await navigate("/settings/plugins");
+    await toggle.locator("..").click();
+    await expect(page.locator("html")).not.toHaveAttribute("data-ascii-ocean");
+  }
+});
 test("creator keyboard and reduced motion work offline", async () => {
+  await navigate("/settings/about");
+  await page.locator(".about-crowd-section").waitFor();
   await page.context().setOffline(true);
   try {
     await navigate("/settings/about");
