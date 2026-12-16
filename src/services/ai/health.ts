@@ -14,6 +14,7 @@ import {
 import { loadModel } from "./model-loader";
 import { lancePhotoRevisionFilter } from "./photo-version";
 import {
+  activeEmbeddingRunId,
   currentProgress,
   embeddingModel,
   getActiveEmbeddingRuntime,
@@ -62,7 +63,30 @@ function getListSize(type: unknown): number | undefined {
   return undefined;
 }
 
-export async function checkAiHealth(): Promise<AiHealthStatus> {
+let healthRequest:
+  | {
+      connection: typeof vectordb;
+      table: typeof photoTable;
+      result: Promise<AiHealthStatus>;
+    }
+  | undefined;
+export function checkAiHealth(): Promise<AiHealthStatus> {
+  if (
+    healthRequest?.connection === vectordb &&
+    healthRequest.table === photoTable
+  ) {
+    return healthRequest.result;
+  }
+  const result = readHealth().finally(() => {
+    if (healthRequest?.result === result) {
+      healthRequest = undefined;
+    }
+  });
+  healthRequest = { connection: vectordb, table: photoTable, result };
+  return result;
+}
+
+async function readHealth(): Promise<AiHealthStatus> {
   const status: AiHealthStatus = {
     lancedb: "error",
     lancedbDetail: "",
@@ -232,7 +256,71 @@ function getReadinessCounts() {
     .get();
 }
 
-export async function getAiReadiness(options?: {
+interface ReadinessRequest {
+  active: boolean;
+  db: ReturnType<typeof getDatabase>;
+  expires: number;
+  result: Promise<AiReadiness>;
+  run: number;
+  table: typeof photoTable;
+}
+
+const readinessRequests = new Map<boolean, ReadinessRequest>();
+export function getAiReadiness(options?: {
+  loadModel?: boolean;
+}): Promise<AiReadiness> {
+  const key = options?.loadModel !== false;
+  const db = getDatabase();
+  const previous = readinessRequests.get(key);
+  const run = isEmbedding ? activeEmbeddingRunId : 0;
+  if (
+    previous &&
+    previous.db === db &&
+    previous.table === photoTable &&
+    previous.active === isEmbedding &&
+    previous.run === run &&
+    performance.now() < previous.expires
+  ) {
+    return previous.result.then((snapshot) => ({
+      ...snapshot,
+      embeddingProgress: {
+        ...snapshot.embeddingProgress,
+        processed: currentProgress.processed,
+        total: currentProgress.total,
+        phase: currentProgress.phase,
+      },
+    }));
+  }
+  const request: ReadinessRequest = {
+    db,
+    table: photoTable,
+    active: isEmbedding,
+    run,
+    expires: Number.POSITIVE_INFINITY,
+    result: readReadiness(options),
+  };
+  readinessRequests.set(key, request);
+  const clear = () => {
+    if (readinessRequests.get(key) === request) {
+      readinessRequests.delete(key);
+    }
+  };
+  request.result.then((snapshot) => {
+    if (
+      request.active &&
+      isEmbedding &&
+      request.table === photoTable &&
+      snapshot.vectorDB === "ready"
+    ) {
+      request.expires = performance.now() + 5000;
+    } else {
+      clear();
+    }
+  }, clear);
+  return request.result;
+}
+
+async function readReadiness(options?: {
   loadModel?: boolean;
 }): Promise<AiReadiness> {
   const readiness: AiReadiness = {

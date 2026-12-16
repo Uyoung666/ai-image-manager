@@ -303,6 +303,7 @@ interface SourceCheckOptions {
   ) => Promise<unknown>;
   onProgress?: (summary: LibrarySourceSummary) => void;
   photoIds?: number[];
+  roots?: string[];
   signal?: AbortSignal;
   unavailableRootsOnly?: boolean;
   unseenPaths?: ReadonlySet<string>;
@@ -312,7 +313,7 @@ export async function reconcileLibrarySources(
   options: SourceCheckOptions = {}
 ): Promise<LibrarySourceSummary> {
   const db = getDatabase();
-  const roots = getLibraryRootPaths(db);
+  const roots = options.roots ?? getLibraryRootPaths(db);
   const rootChecks = new Map<string, Promise<RootProbe>>();
   const current = () =>
     !options.signal?.aborted &&

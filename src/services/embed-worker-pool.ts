@@ -19,6 +19,8 @@ import { probeEmbeddingGpuCapability } from "@/services/gpu-detector";
 import { trackChildProcess } from "@/services/tracked-child-processes";
 import { getDataPath } from "@/utils/data-path";
 import { isHeifInput } from "../../scripts/heif-decoder.mjs";
+import { EmbeddingBuffer } from "./ai/embedding-buffer";
+import { sampleIndexMetrics } from "./ai/index-metrics";
 
 export type EmbeddingExecutionProvider = "cpu" | "directml";
 
@@ -413,6 +415,10 @@ function spawnWorker(index: number, generation: number): WorkerSlot {
     }
     if (message.type === "result" && slot.status === "busy") {
       if (message.timings) {
+        sampleIndexMetrics({
+          workerPrepareMs: message.timings.prepareMs,
+          inferenceMs: message.timings.inferenceMs,
+        });
         message.timings.progressLatencyMaxMs = slot.progressLatencyMaxMs ?? 0;
         console.log(
           `[Pool] Worker ${index} batch timing ${JSON.stringify(message.timings)}`
@@ -1096,13 +1102,14 @@ export async function embedSingleImage(
 
 /**
  * Embed all given photos using the persistent worker pool.
- * Returns the full results array with vectors for persistence.
+ * By default returns all results. Streaming consumes the vectors in bounded batches.
  */
 export async function embedWithPool(
   photos: Array<{ id: number; path: string }>,
   onProgress?: (processed: number, total: number) => void,
   shouldCancel?: () => boolean,
-  onBatchResults?: EmbedBatchResultCallback
+  onBatchResults?: EmbedBatchResultCallback,
+  stream = false
 ): Promise<EmbedResult[]> {
   if (!initialized) {
     throw new Error("Worker pool not initialized");
@@ -1115,19 +1122,17 @@ export async function embedWithPool(
     throw new Error("Worker pool has no live workers");
   }
 
-  let hasHeif = false;
-  for (const photo of photos) {
-    if (await isHeifInput(photo.path)) {
-      hasHeif = true;
-      break;
-    }
-  }
-  const batchSize = hasHeif
-    ? Math.max(
-        1,
-        Math.min(poolBatchSize, 5, Math.ceil(total / concurrency / 2))
-      )
-    : poolBatchSize;
+  const inputs = new Map(photos.map((p) => [p.id, p]));
+  const buffer =
+    stream && onBatchResults
+      ? new EmbeddingBuffer(workerAdapter?.image.dimensions ?? 768, (results) =>
+          onBatchResults(
+            results,
+            results.flatMap((r) => inputs.get(r.id) ?? [])
+          )
+        )
+      : undefined;
+  const batchSize = Math.min(poolBatchSize, buffer?.capacity ?? poolBatchSize);
   const completed = new Set<number>();
   const reportPhoto = (id: number) => {
     if (completed.has(id)) {
@@ -1137,13 +1142,35 @@ export async function embedWithPool(
     onProgress?.(Math.min(completed.size, total), total);
   };
   // 预切批次
-  const stills = photos.filter((photo) => !GIF_EXTENSION.test(photo.path));
-  const gifs = photos.filter((photo) => GIF_EXTENSION.test(photo.path));
-  const batchList: Array<Array<{ id: number; path: string }>> = [];
-  for (let i = 0; i < stills.length; i += batchSize) {
-    batchList.push(stills.slice(i, i + batchSize));
+  const stills: typeof photos = [];
+  const gifs: typeof photos = [];
+  const heifs: typeof photos = [];
+  for (const photo of photos) {
+    if (shouldCancel?.()) {
+      return [];
+    }
+    if (GIF_EXTENSION.test(photo.path)) {
+      gifs.push(photo);
+    } else if (await isHeifInput(photo.path)) {
+      heifs.push(photo);
+    } else {
+      stills.push(photo);
+    }
   }
-
+  const batchList: (typeof photos)[] = [];
+  function appendGroup(items: typeof photos, size: number) {
+    for (let i = 0; i < items.length; i += size) {
+      batchList.push(items.slice(i, i + size));
+    }
+  }
+  appendGroup(stills, batchSize);
+  appendGroup(
+    heifs,
+    Math.max(
+      1,
+      Math.min(batchSize, 5, Math.ceil(heifs.length / concurrency / 2))
+    )
+  );
   const allResults: EmbedResult[] = [];
   let cursor = 0;
   let callbackChain = Promise.resolve();
@@ -1174,40 +1201,57 @@ export async function embedWithPool(
       )
   );
 
+  async function publish(results: EmbedResult[], batch: typeof photos) {
+    if (buffer) {
+      buffer.push(results, batch.length);
+    } else {
+      allResults.push(...results);
+      await publishBatchResults(results, batch);
+    }
+  }
+  function stopFailedPool(error: unknown) {
+    if (!isEmbeddingProviderError(error)) {
+      shutdownPool();
+    }
+  }
   async function worker(): Promise<void> {
     try {
       while (cursor < batchList.length && !isStopped()) {
         const batch = batchList[cursor++];
+        if (buffer) {
+          await buffer.reserve(batch.length);
+          if (isStopped()) {
+            buffer.push([], batch.length);
+            return;
+          }
+        }
         const results = await recoverBatch(batch, (part) =>
           dispatchBatch(part, reportPhoto, isStopped)
         );
         if (isStopped()) {
+          buffer?.push([], batch.length);
           return;
         }
-        allResults.push(...results);
-        await publishBatchResults(results, batch);
+        await publish(results, batch);
         for (const photo of batch) {
           reportPhoto(photo.id);
         }
       }
     } catch (error) {
       failed = true;
-      if (!isEmbeddingProviderError(error)) {
-        shutdownPool();
-      }
+      stopFailedPool(error);
       throw error;
     }
   }
 
   // 启动 poolSize 个并发调度 worker
+  const workers = Array.from({ length: concurrency }, () => worker());
   try {
-    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    await Promise.all(workers);
     if (gifs.length && !shouldCancel?.()) {
       cursor = 0;
       batchList.length = 0;
-      for (let i = 0; i < gifs.length; i += batchSize) {
-        batchList.push(gifs.slice(i, i + batchSize));
-      }
+      appendGroup(gifs, batchSize);
       await worker();
     }
   } catch (error) {
@@ -1215,9 +1259,20 @@ export async function embedWithPool(
     // callback is still running. Wait for that callback before the caller
     // deletes partial vectors and starts the CPU retry.
     await callbackChain;
+    if (buffer) {
+      // A failed producer may have siblings blocked on capacity or IPC.
+      // Retire this generation before the caller rolls back and switches provider.
+      shutdownPool();
+      try {
+        await buffer.finish(true);
+      } finally {
+        await Promise.allSettled(workers);
+      }
+    }
     throw error;
   }
   await callbackChain;
+  await buffer?.finish();
 
   return allResults;
 }

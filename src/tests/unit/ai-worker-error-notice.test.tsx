@@ -2,13 +2,19 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { AiProgressBar } from "@/components/AiProgressBar";
 
-const { getProgress, start } = vi.hoisted(() => ({
+const { getProgress, start, unsubscribe } = vi.hoisted(() => ({
   getProgress: vi.fn(),
   start: vi.fn().mockResolvedValue({ started: true }),
+  unsubscribe: vi.fn(),
 }));
 
 vi.mock("@/actions/ai", () => ({
-  aiActions: { getProgress, getStatus: vi.fn().mockResolvedValue(null), start },
+  aiActions: {
+    getProgress,
+    getStatus: vi.fn().mockResolvedValue(null),
+    onProgress: () => unsubscribe,
+    start,
+  },
 }));
 
 it.each([
@@ -16,6 +22,7 @@ it.each([
   ["memory", "aiMemoryUnavailable"],
 ])("shows a localized %s hint and the manual retry action", async (errorCode, hint) => {
   start.mockClear();
+  unsubscribe.mockClear();
   getProgress.mockResolvedValue({
     phase: "error",
     isActive: false,
@@ -28,4 +35,5 @@ it.each([
   fireEvent.click(screen.getByRole("button", { name: "aiRetry" }));
   await waitFor(() => expect(start).toHaveBeenCalledOnce());
   view.unmount();
+  expect(unsubscribe).toHaveBeenCalledOnce();
 });

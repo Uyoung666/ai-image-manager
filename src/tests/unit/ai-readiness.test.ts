@@ -15,6 +15,7 @@ const fixture = vi.hoisted(() => {
   };
   return {
     active,
+    run: 0,
     runtime: {
       ...active,
       vectorCompatibility: "matching" as string,
@@ -42,7 +43,12 @@ vi.mock("@/services/ai/state", () => ({
   currentProgress: { phase: "idle", processed: 0, total: 8 },
   embeddingModel: null,
   getActiveEmbeddingRuntime: () => fixture.runtime,
-  isEmbedding: false,
+  get isEmbedding() {
+    return fixture.run > 0;
+  },
+  get activeEmbeddingRunId() {
+    return fixture.run;
+  },
   isModelLoaded: false,
   photoTable: { countRows: fixture.count, listIndices: async () => [] },
   setPhotoTable: vi.fn(),
@@ -56,6 +62,7 @@ let sqlite: Database.Database;
 let db: ReturnType<typeof drizzle>;
 beforeEach(() => {
   vi.clearAllMocks();
+  fixture.run = 0;
   fixture.runtime = {
     ...fixture.active,
     vectorCompatibility: "matching",
@@ -231,4 +238,18 @@ it("counts current committed vectors across SQLite and LanceDB, including offlin
     hasVectors: false,
     indexReady: false,
   });
+});
+
+it("shares an active health check and invalidates it when the run changes", async () => {
+  const read = () => getAiReadiness({ loadModel: false });
+  fixture.run = 1;
+  await Promise.all([read(), read(), read()]);
+  await read();
+  expect(fixture.count).toHaveBeenCalledOnce();
+  fixture.run = 2;
+  await read();
+  expect(fixture.count).toHaveBeenCalledTimes(2);
+  fixture.run = 0;
+  await read();
+  expect(fixture.count).toHaveBeenCalledTimes(3);
 });

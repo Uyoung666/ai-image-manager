@@ -1,10 +1,10 @@
 import { fork } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { app } from "electron";
 import { getDatabase } from "@/db";
-import { photos } from "@/db/schema";
+import { appSettings, photos } from "@/db/schema";
 import { recordAiFailure } from "@/services/ai-failure-diagnostics";
 import { captureWorkerOutput } from "@/services/diagnostics/worker-output";
 import {
@@ -24,6 +24,19 @@ import {
   recordEmbeddingFailures,
   resetEmbeddingRefreshRetry,
 } from "./embedding-refresh-retries";
+import {
+  checkPendingWrite,
+  type EmbeddingRow,
+  EmbeddingWriter,
+  journalEmbeddingWrite,
+  mapLimited,
+  pendingWriteKey,
+} from "./embedding-writer";
+import {
+  finishIndexMetrics,
+  sampleIndexMetrics,
+  startIndexMetrics,
+} from "./index-metrics";
 import { getActiveEmbeddingWorkerAdapter } from "./model-config";
 import { shouldPublishVectorFingerprint } from "./model-fingerprint";
 import { ensureLocalModel } from "./model-loader";
@@ -43,6 +56,7 @@ import {
   currentProgress,
   drainPendingAutoTagPhotoIds,
   finishEmbeddingRun,
+  getActiveEmbeddingRuntime,
   getAiControlState,
   getWrittenPhotoIds,
   getWrittenPhotoIdsForRun,
@@ -64,7 +78,6 @@ import {
 import { batchSuggestTags, invalidateTagImageVectors } from "./tag-suggester";
 import { runTemporaryEmbedWorker } from "./temporary-embed-worker";
 import {
-  buildPhotoIdFilter,
   cleanupOrphanVectors,
   deletePhotoVectors,
   ensureVectorIndex,
@@ -198,16 +211,20 @@ export async function cleanupPartialEmbedding(
     for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
       const chunk = ids.slice(i, i + CHUNK_SIZE);
       db.update(photos)
-        .set({ isAiProcessed: false })
+        .set({ isAiProcessed: false, embeddingRevision: -1 })
         .where(inArray(photos.id, chunk))
         .run();
     }
   });
 
   // 2. Delete LanceDB vectors
-  await deletePhotoVectors(ids).catch(() => {
-    /* best-effort */
-  });
+  try {
+    await deletePhotoVectors(ids);
+  } catch {
+    // The transaction above hides these rows. A subsequent run will project
+    // their IDs and replace them, including a partial native delete.
+    console.warn("[AI] Partial cleanup deferred to next embedding run");
+  }
   removePendingAutoTagPhotoIds(ids);
 
   // 3. Clear tracked IDs
@@ -240,7 +257,21 @@ export function embedAllPhotos(
   onProgress?: EmbedProgressCallback,
   options?: EmbedOptions
 ): Promise<number> {
-  const task = runEmbedding(onProgress, options);
+  let last = Number.NEGATIVE_INFINITY;
+  let phase: EmbedProgress["phase"] | undefined;
+  const task = runEmbedding((progress) => {
+    if (
+      phase !== progress.phase ||
+      performance.now() - last >= 200 ||
+      progress.phase === "error" ||
+      getAiControlState() !== "running" ||
+      progress.processed === progress.total
+    ) {
+      last = performance.now();
+      phase = progress.phase;
+      onProgress?.(progress);
+    }
+  }, options);
   embeddingTasks.add(task);
   task.then(
     () => embeddingTasks.delete(task),
@@ -267,6 +298,7 @@ async function runEmbedding(
   }
   const shouldResetPool = poolCancelled;
   const runId = beginEmbeddingRun();
+  startIndexMetrics();
   const failureExclusions = new Set<number>();
   activeFailureExclusions = failureExclusions;
   const shouldStopRun = () => !isRunWritable(runId) || poolCancelled;
@@ -403,14 +435,15 @@ async function runEmbedding(
       .get();
 
     const totalPhotos: number = totalRow?.count ?? 0;
-    const processedCount: number = processedRow?.count ?? 0;
+    let processedCount: number = processedRow?.count ?? 0;
 
-    let vectorCount = 0;
-    try {
-      vectorCount = await photoTable.countRows();
-    } catch {
-      vectorCount = 0;
-    }
+    const runTable = photoTable;
+    const fingerprint = getActiveEmbeddingRuntime()?.fingerprint;
+    const sameTable = () =>
+      photoTable === runTable &&
+      db === getDatabase() &&
+      fingerprint === getActiveEmbeddingRuntime()?.fingerprint;
+    let vectorCount = await withVectorDbOperation(() => runTable.countRows());
 
     console.log(
       `[AI] DB state: ${totalPhotos} total photos, ${processedCount} processed, ${vectorCount} vectors`
@@ -424,21 +457,6 @@ async function runEmbedding(
       .get();
     const nonDeletedCount: number = nonDeletedRow?.count ?? 0;
 
-    const needsRepair =
-      processedCount > 0 &&
-      vectorCount < processedCount &&
-      (vectorCount <= 1 || vectorCount < processedCount * 0.5);
-
-    if (needsRepair) {
-      console.log(
-        "[AI] Repair: mismatch detected — resetting all isAiProcessed flags"
-      );
-      db.update(photos)
-        .set({ isAiProcessed: false })
-        .where(eq(photos.isAiProcessed, true))
-        .run();
-    }
-
     if (vectorCount > nonDeletedCount) {
       const softDeletedIds = db
         .select({ id: photos.id })
@@ -448,19 +466,18 @@ async function runEmbedding(
         .map((p) => p.id);
       const removed = await cleanupOrphanVectors(softDeletedIds);
       if (removed > 0) {
-        vectorCount = await photoTable.countRows();
+        vectorCount = await withVectorDbOperation(() => runTable.countRows());
       }
     }
 
     // Re-queue photos flagged as processed but missing from LanceDB. This
     // happens when a previous worker run failed mid-batch — SQLite still has
     // isAiProcessed=true on photos whose vectors never landed in LanceDB.
-    if (!needsRepair && vectorCount < processedCount) {
+    if (vectorCount < processedCount) {
       try {
-        const lanceRows = (await photoTable
-          .query()
-          .select(["photo_id"])
-          .toArray()) as Array<{ photo_id: number }>;
+        const lanceRows = (await withVectorDbOperation(() =>
+          runTable.query().select(["photo_id"]).toArray()
+        )) as Array<{ photo_id: number }>;
         const lanceIds = new Set(lanceRows.map((r) => r.photo_id));
         const processedIds = db
           .select({ id: photos.id })
@@ -479,7 +496,7 @@ async function runEmbedding(
           for (let i = 0; i < missing.length; i += CHUNK) {
             const chunk = missing.slice(i, i + CHUNK);
             db.update(photos)
-              .set({ isAiProcessed: false })
+              .set({ isAiProcessed: false, embeddingRevision: -1 })
               .where(sql`${photos.id} IN (${sql.raw(chunk.join(","))})`)
               .run();
           }
@@ -491,60 +508,114 @@ async function runEmbedding(
       }
     }
 
-    const candidates = db
-      .select(embeddingRetryStateColumns)
-      .from(photos)
-      .where(pendingEmbedding)
-      .all()
-      .filter((photo) => !options?.excludePhotoIds?.has(photo.id));
-    const newPhotos = candidates.filter((photo) => !photo.isAiProcessed);
-    const unprocessed = newPhotos.length ? newPhotos : candidates.slice(0, 12);
-    for (const photo of unprocessed) {
-      await capturePhotoWorkFile(photo);
+    await withVectorDbOperation(() =>
+      checkPendingWrite(runTable, () => sameTable() && isRunWritable(runId))
+    );
+    let writer = new EmbeddingWriter(runTable, vectorCount === 0);
+    const pendingIds: number[] = [];
+    const upgrades: number[] = [];
+    let cursor = 0;
+    while (!shouldStopRun() && db === getDatabase()) {
+      const page = db
+        .select({ id: photos.id, done: photos.isAiProcessed })
+        .from(photos)
+        .where(and(pendingEmbedding, sql`${photos.id} > ${cursor}`))
+        .orderBy(photos.id)
+        .limit(500)
+        .all();
+      for (const row of page) {
+        cursor = row.id;
+        if (options?.excludePhotoIds?.has(row.id)) {
+          continue;
+        }
+        if (!row.done) {
+          pendingIds.push(row.id);
+        } else if (upgrades.length < 12) {
+          upgrades.push(row.id);
+        }
+      }
+      if (page.length < 500) {
+        break;
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve));
     }
-
-    const total = unprocessed.length;
+    const ids = pendingIds.length ? pendingIds : upgrades;
+    const total = ids.length;
+    if (shouldStopRun() || db !== getDatabase()) {
+      return await settleStoppedRun();
+    }
     let processed = 0;
-    const successfulIds: number[] = [];
+
     const photoFailures = new Map<number, EmbedResult>();
     const persistenceFailures = new Set<number>();
     let superseded = false;
     function recordResults(results: EmbedResult[]): void {
       for (const result of results) {
         if (result.error) {
-          photoFailures.set(result.id, result);
-          console.warn(
-            `[AI] Photo ${result.id} failed at ${result.stage ?? "unknown"}: ${result.error}`
-          );
+          photoFailures.set(result.id, { ...result, vector: undefined });
         } else {
           photoFailures.delete(result.id);
         }
       }
     }
 
-    if (total === 0) {
-      const indexReady = await ensureVectorIndex();
-      if (indexReady && isRunWritable(runId) && !shouldStopRun()) {
-        await persistActiveVectorFingerprint("fresh-build");
-      }
-      setCurrentProgress({
-        processed: totalPhotos > 0 ? processedCount : 0,
-        total: totalPhotos > 0 ? processedCount : 0,
-        phase: totalPhotos > 0 ? "complete" : "idle",
-        currentFile: "",
-        downloadPercent: undefined,
-        loadingStartedAt: null,
-      });
-      onProgress?.(currentProgress);
-      console.log("[AI] No photos need embedding; worker pool startup skipped");
-      if (!shouldStopRun() && db === getDatabase()) {
-        options?.onCompleted?.();
-      }
-      finishRun("idle");
-      return 0;
+    if (!total) {
+      // Recovery (or pause after the last commit) can leave only tagging work.
+      processedCount =
+        db
+          .select({ count: sql<number>`count(*)` })
+          .from(photos)
+          .where(eq(photos.isAiProcessed, true))
+          .get()?.count ?? 0;
     }
 
-    const versions = new Map(unprocessed.map((row) => [row.id, row]));
+    const loadPage = (offset: number) =>
+      db
+        .select(embeddingRetryStateColumns)
+        .from(photos)
+        .where(
+          and(
+            inArray(photos.id, ids.slice(offset, offset + 500)),
+            pendingEmbedding,
+            eq(photos.isAiProcessed, !pendingIds.length)
+          )
+        )
+        .orderBy(photos.id)
+        .all();
+    type PhotoPage = ReturnType<typeof loadPage>;
+    const versions = new Map<number, PhotoPage[number]>();
+    const animations = new Set<number>();
+    const pageActive = () => !shouldStopRun() && sameTable();
+    function releasePage(page: PhotoPage) {
+      for (const { id } of page) {
+        if (!(photoFailures.has(id) || persistenceFailures.has(id))) {
+          versions.delete(id);
+        }
+      }
+    }
+    async function* pages() {
+      for (let offset = 0; offset < ids.length; offset += 500) {
+        if (!pageActive()) {
+          return;
+        }
+        const page = loadPage(offset);
+        if (page.length < Math.min(500, ids.length - offset)) {
+          superseded = true;
+        }
+        await mapLimited(page, capturePhotoWorkFile);
+        if (shouldStopRun() || db !== getDatabase()) {
+          return;
+        }
+        for (const row of page) {
+          versions.set(row.id, row);
+          if ((row.animationFrameCount ?? 0) > 1) {
+            animations.add(row.id);
+          }
+        }
+        yield page;
+        releasePage(page);
+      }
+    }
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Version checks, Lance writes and SQLite completion are coordinated in one operation.
     async function persistEmbedResults(
       results: EmbedResult[]
@@ -553,105 +624,79 @@ async function runEmbedding(
       if (!(isRunWritable(runId) && table) || db !== getDatabase()) {
         return 0;
       }
-      const records: Array<{
-        photo_id: number;
-        vector: number[];
-        created_at: number;
-        content_revision: number;
-      }> = [];
-      for (const result of results) {
-        const version = versions.get(result.id);
-        if (!(version && result.vector?.length)) {
+      const started = performance.now();
+      if (!(sameTable() && results.length)) {
+        return 0;
+      }
+      const current = db
+        .select(embeddingRetryStateColumns)
+        .from(photos)
+        .where(
+          and(
+            inArray(
+              photos.id,
+              results.map((r) => r.id)
+            ),
+            pendingEmbedding
+          )
+        )
+        .all();
+      const records: EmbeddingRow[] = [];
+      for (const { id, vector } of results) {
+        const version = versions.get(id);
+        if (!(version && vector?.length)) {
           continue;
         }
-        if (version.sourceSize !== null) {
-          const stat = await fs.promises.stat(version.path).catch(() => null);
-          if (
-            !stat ||
-            stat.size !== version.sourceSize ||
-            stat.mtimeMs !== version.sourceMtimeMs ||
-            stat.ctimeMs !== version.sourceCtimeMs
-          ) {
-            superseded = true;
-            options?.onSourceChanged?.(version.id, version.fileRevision);
-            continue;
-          }
-        }
         if (
-          !isRunWritable(runId) ||
-          db !== getDatabase() ||
-          !db
-            .select({ id: photos.id })
-            .from(photos)
-            .where(photoWorkVersionMatch(version))
-            .get()
+          !current.some(
+            (row) =>
+              row.id === id &&
+              row.path === version.path &&
+              row.analysisGeneration === version.analysisGeneration &&
+              row.fileRevision === version.fileRevision &&
+              row.contentRevision === version.contentRevision &&
+              row.isAiProcessed === version.isAiProcessed
+          )
         ) {
           superseded = true;
           continue;
         }
         records.push({
-          photo_id: result.id,
-          vector: result.vector,
+          photo_id: id,
+          vector,
           created_at: Date.now(),
           content_revision: version.contentRevision,
         });
       }
-      if (!(records.length && isRunWritable(runId))) {
+      if (!records.length) {
         return 0;
       }
-      const normal = records.filter(
-        (record) => !versions.get(record.photo_id)?.isAiProcessed
+      journalEmbeddingWrite(
+        runId,
+        records.flatMap((r) => {
+          const version = versions.get(r.photo_id);
+          return version ? [{ ...version, createdAt: r.created_at }] : [];
+        })
       );
-      if (normal.length) {
-        await table.delete(
-          buildPhotoIdFilter(normal.map((record) => record.photo_id))
-        );
-      }
-      const write = async (batch: typeof records) => {
-        if (normal.length) {
-          await table.add(batch);
-        } else {
-          await table
-            .mergeInsert("photo_id")
-            .whenMatchedUpdateAll()
-            .whenNotMatchedInsertAll()
-            .execute(batch);
-        }
-      };
+      const read = performance.now();
       invalidateVectorSearch();
-      const written: typeof records = [];
-      try {
-        await write(records);
-        written.push(...records);
-      } catch (error) {
-        console.warn(
-          "[AI] Batch vector write failed; trying individual rows",
-          error
-        );
-        for (const record of records) {
-          try {
-            await write([record]);
-            written.push(record);
-          } catch (rowError) {
-            persistenceFailures.add(record.photo_id);
-            console.warn(
-              "[AI] Vector row write failed",
-              record.photo_id,
-              rowError
-            );
-          }
-        }
-      }
+      const written = await writer.write(
+        records,
+        Boolean(versions.get(records[0].photo_id)?.isAiProcessed),
+        persistenceFailures
+      );
+      const checked = performance.now();
       const unchanged = new Set<number>();
-      for (const record of written) {
+      await mapLimited(written, async (record) => {
         const version = versions.get(record.photo_id);
         if (version && (await photoWorkFileUnchanged(version))) {
           unchanged.add(record.photo_id);
         } else if (version) {
           options?.onSourceChanged?.(version.id, version.fileRevision);
         }
-      }
-      if (db !== getDatabase()) {
+      });
+      const commit = performance.now();
+      if (!sameTable()) {
         return 0;
       }
       const rejected: typeof records = [];
@@ -684,8 +729,19 @@ async function runEmbedding(
             }
           }
         }
+        tx.delete(appSettings)
+          .where(eq(appSettings.key, pendingWriteKey))
+          .run();
         return ids;
       });
+      sampleIndexMetrics(
+        {
+          sqliteReadMs: Math.round(read - started),
+          sourceCheckMs: Math.round(commit - checked),
+          sqliteCommitMs: Math.round(performance.now() - commit),
+        },
+        persistedIds.length
+      );
       if (rejected.length > 0) {
         await table
           .delete(
@@ -710,19 +766,41 @@ async function runEmbedding(
       );
       invalidateTagImageVectors(persistedIds);
       addPendingAutoTagPhotoIds(persistedIds);
-      successfulIds.push(...persistedIds);
+
       return persistedIds.length;
     }
 
-    function persistBatch(results: EmbedResult[]): Promise<number> {
+    async function persistBatch(results: EmbedResult[]): Promise<number> {
       recordResults(results);
-      return withVectorDbOperation(() => persistEmbedResults(results), {
+      const preflight = performance.now();
+      const checks = await mapLimited(results, async (result) => {
+        const version = versions.get(result.id);
+        if (!(version && result.vector?.length)) {
+          return false;
+        }
+        if (await photoWorkFileUnchanged(version)) {
+          return true;
+        }
+        superseded = true;
+        options?.onSourceChanged?.(version.id, version.fileRevision);
+        return false;
+      });
+      sampleIndexMetrics({ sourcePrecheckMs: performance.now() - preflight });
+      const ready = results.filter((_, i) => checks[i]);
+      if (!ready.length) {
+        return 0;
+      }
+      return withVectorDbOperation(() => persistEmbedResults(ready), {
         kind: "embedding",
         count: results.length,
       });
     }
 
-    console.log(`[AI] Starting embedding for ${total} photos via Worker Pool`);
+    if (total) {
+      console.log(
+        `[AI] Starting embedding for ${total} photos via Worker Pool`
+      );
+    }
 
     // Use persistent worker pool
     let poolReady = false;
@@ -775,29 +853,48 @@ async function runEmbedding(
       if (shouldStopRun()) {
         throw new Error("Embedding run stopped before worker pool dispatch");
       }
-      await embedWithPool(
-        unprocessed,
-        (done, tot) => {
-          if (!isCurrentEmbeddingRun(runId)) {
-            return;
-          }
-          setCurrentProgress({
-            processed: done,
-            total: tot,
-            phase: "embedding",
-            currentFile: `pool: ${done}/${tot}`,
-            downloadPercent: undefined,
-            loadingStartedAt: null,
-          });
-          if (isEmbedding) {
-            onProgress?.(currentProgress);
-          }
-        },
-        shouldStopRun,
-        async (results) => {
-          processed += await persistBatch(results);
+      let inferred = 0;
+      let settled = 0;
+      let lastUpdate = Number.NEGATIVE_INFINITY;
+      const report = (force = false) => {
+        if (!isCurrentEmbeddingRun(runId)) {
+          return;
         }
-      );
+        setCurrentProgress({
+          processed,
+          total,
+          inferred,
+          persisted: processed,
+          pendingPersistence: Math.max(0, inferred - settled),
+          failed: photoFailures.size + persistenceFailures.size,
+          phase: "embedding",
+          currentFile: "",
+          loadingStartedAt: null,
+        });
+        if (isEmbedding && (force || performance.now() - lastUpdate >= 200)) {
+          lastUpdate = performance.now();
+          onProgress?.(currentProgress);
+        }
+      };
+      report(true);
+      for await (const page of pages()) {
+        const before = inferred;
+        await embedWithPool(
+          page,
+          (done) => {
+            inferred = before + done;
+            report();
+          },
+          shouldStopRun,
+          async (results) => {
+            processed += await persistBatch(results);
+            settled += results.length;
+            report();
+          },
+          true
+        );
+      }
+      report(true);
       // After pool completes (or stops due to cancel): check for cancellation
       if (
         isCurrentEmbeddingRun(runId) &&
@@ -839,7 +936,7 @@ async function runEmbedding(
     }
 
     try {
-      const stoppedResult = await runPoolEmbedding(useGPU);
+      const stoppedResult = total ? await runPoolEmbedding(useGPU) : null;
       if (stoppedResult !== null) {
         return stoppedResult;
       }
@@ -861,8 +958,14 @@ async function runEmbedding(
           `[Embedding] DirectML failed; CPU fallback started: ${getErrorMessage(poolErr)}`
         );
         await cleanupPartialEmbedding(runId);
+        writer = new EmbeddingWriter(
+          runTable,
+          (await withVectorDbOperation(() => runTable.countRows())) === 0
+        );
         processed = 0;
-        successfulIds.length = 0;
+
+        versions.clear();
+        animations.clear();
         photoFailures.clear();
         persistenceFailures.clear();
         superseded = false;
@@ -898,7 +1001,7 @@ async function runEmbedding(
     }
 
     // If pool is not available, fall back to legacy per-batch fork
-    if (!poolReady) {
+    if (total && !poolReady) {
       const legacyTable = photoTable;
       if (!legacyTable) {
         return await settleStoppedRun(processed);
@@ -912,35 +1015,36 @@ async function runEmbedding(
             `[Batch Worker] retry attempt=${attempt}: ${getErrorMessage(error)}`
           )
       );
-      for (let i = 0; i < unprocessed.length; i += BATCH_SIZE) {
-        if (shouldStopRun()) {
-          console.log("[AI] Embedding stopped by user");
-          break;
-        }
-        const batch = unprocessed.slice(i, i + BATCH_SIZE);
-        setCurrentProgress({
-          processed,
-          total,
-          phase: "embedding",
-          currentFile: `batch ${Math.floor(i / BATCH_SIZE) + 1}/${Math.ceil(total / BATCH_SIZE)}`,
-          downloadPercent: undefined,
-          loadingStartedAt: null,
-        });
-        onProgress?.(currentProgress);
-        const results = await recoverBatch(batch, (photos) =>
-          runEmbedBatch(photos, modelPath, shouldStopRun)
-        );
-        if (shouldStopRun()) {
-          break;
-        }
-        const batchCount = await persistBatch(results);
-        processed += batchCount;
-        if (batchCount < batch.length) {
-          console.warn(`[AI] Batch: ${batchCount}/${batch.length} succeeded`);
+      for await (const unprocessed of pages()) {
+        for (let i = 0; i < unprocessed.length; i += BATCH_SIZE) {
+          if (shouldStopRun()) {
+            console.log("[AI] Embedding stopped by user");
+            break;
+          }
+          const batch = unprocessed.slice(i, i + BATCH_SIZE);
+          setCurrentProgress({
+            processed,
+            total,
+            phase: "embedding",
+            currentFile: `batch ${Math.floor(i / BATCH_SIZE) + 1}/${Math.ceil(total / BATCH_SIZE)}`,
+            downloadPercent: undefined,
+            loadingStartedAt: null,
+          });
+          onProgress?.(currentProgress);
+          const results = await recoverBatch(batch, (photos) =>
+            runEmbedBatch(photos, modelPath, shouldStopRun)
+          );
+          if (shouldStopRun()) {
+            break;
+          }
+          const batchCount = await persistBatch(results);
+          processed += batchCount;
+          if (batchCount < batch.length) {
+            console.warn(`[AI] Batch: ${batchCount}/${batch.length} succeeded`);
+          }
         }
       }
     }
-
     // If paused, skip the final phase reporting — already set in pool section
     if (shouldStopRun()) {
       return await settleStoppedRun(processed);
@@ -988,7 +1092,8 @@ async function runEmbedding(
     }
 
     const tagStarted = performance.now();
-    const autoTagIds = drainPendingAutoTagPhotoIds();
+    const autoTagIds =
+      finalProgress.phase === "error" ? [] : drainPendingAutoTagPhotoIds();
     let tagError: string | undefined;
     if (finalProgress.phase !== "error" && autoTagIds.length > 0) {
       diagnosticStage = "tagging";
@@ -1001,9 +1106,7 @@ async function runEmbedding(
       });
       onProgress?.(currentProgress);
       try {
-        const refreshIds = autoTagIds.filter(
-          (id) => (versions.get(id)?.animationFrameCount ?? 0) > 1
-        );
+        const refreshIds = autoTagIds.filter((id) => animations.has(id));
         const refreshSet = new Set(refreshIds);
         const r = await batchSuggestTags(
           autoTagIds.filter((id) => !refreshSet.has(id)),
@@ -1018,7 +1121,7 @@ async function runEmbedding(
             onProgress?.(currentProgress);
           }
         );
-        if (refreshIds.length) {
+        if (refreshIds.length && !shouldStopRun()) {
           await batchSuggestTags(refreshIds, undefined, "refresh");
         }
         console.log(
@@ -1028,6 +1131,7 @@ async function runEmbedding(
         if (shouldStopRun()) {
           return await settleStoppedRun(processed);
         }
+        addPendingAutoTagPhotoIds(autoTagIds);
         diagnosticError = err;
         tagError = getErrorMessage(err);
         console.error("[AI] Auto-tag failed:", tagError);
@@ -1035,23 +1139,29 @@ async function runEmbedding(
     }
 
     if (shouldStopRun()) {
+      if (getAiControlState() === "pausing") {
+        addPendingAutoTagPhotoIds(autoTagIds);
+      }
       return await settleStoppedRun(processed);
     }
 
     // Publish the model identity only after every photo in this indexing run
     // has been persisted. A partial, cancelled, or failed build must not make
     // a mixed vector table look complete.
-    if (processed > 0 && processed === total && photoTable) {
+    if (processed === total && photoTable && sameTable()) {
       diagnosticStage = "vector-index";
-      const indexReady = await ensureVectorIndex(true);
+      const indexReady = await ensureVectorIndex();
       if (
-        shouldPublishVectorFingerprint({
-          hasVectorTable: Boolean(photoTable),
-          indexReady,
-          processed,
-          runWritable: isRunWritable(runId),
-          total,
-        })
+        sameTable() &&
+        !shouldStopRun() &&
+        ((!total && indexReady) ||
+          shouldPublishVectorFingerprint({
+            hasVectorTable: Boolean(photoTable),
+            indexReady,
+            processed,
+            runWritable: isRunWritable(runId),
+            total,
+          }))
       ) {
         await persistActiveVectorFingerprint("fresh-build");
       }
@@ -1060,11 +1170,11 @@ async function runEmbedding(
     if (shouldStopRun() || db !== getDatabase()) {
       return await settleStoppedRun(processed);
     }
-    const confirmedFailures: typeof unprocessed = [];
-    for (const row of unprocessed) {
+    const confirmedFailures: PhotoPage = [];
+    for (const row of versions.values()) {
       const errorCode = photoFailures.get(row.id)?.errorCode;
       if (
-        (processed > 0 && persistenceFailures.has(row.id)) ||
+        persistenceFailures.has(row.id) ||
         errorCode === "IMAGE_DECODE_FAILED" ||
         errorCode === "IMAGE_INFERENCE_FAILED"
       ) {
@@ -1085,7 +1195,7 @@ async function runEmbedding(
       confirmedFailures.filter(({ id }) => !failureExclusions.has(id)),
       Date.now()
     );
-    if (processed || superseded || confirmedFailures.length) {
+    if (!total || processed || superseded || confirmedFailures.length) {
       options?.onCompleted?.(retry.retryAt);
     }
     // Report only failures that still apply after checking the source files.
@@ -1117,6 +1227,13 @@ async function runEmbedding(
       }
     }
 
+    finalProgress.persisted = finalProgress.processed;
+    finalProgress.pendingPersistence = 0;
+    finalProgress.failed = photoFailures.size + persistenceFailures.size;
+    if (persistenceFailures.size) {
+      finalProgress.phase = "error";
+      finalProgress.error = `Vector persistence failed (${persistenceFailures.size})`;
+    }
     if (tagError) {
       setCurrentProgress({
         processed: currentProgress.processed,
@@ -1156,6 +1273,7 @@ async function runEmbedding(
     finishRun("idle");
     throw err;
   } finally {
+    finishIndexMetrics();
     if (activeFailureExclusions === failureExclusions) {
       activeFailureExclusions = undefined;
     }

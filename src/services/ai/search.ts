@@ -379,9 +379,21 @@ async function fallbackSearch(
         });
       }
     }
+    allScored.sort((a, b) => a.distance - b.distance);
+    const seen = new Set<number>();
+    let retained = 0;
+    for (const score of allScored) {
+      if (retained >= limit) {
+        break;
+      }
+      if (seen.has(score.photoId)) {
+        continue;
+      }
+      seen.add(score.photoId);
+      allScored[retained++] = score;
+    }
+    allScored.length = retained;
   }
-
-  allScored.sort((a, b) => a.distance - b.distance);
 
   return currentLanceRows(allScored, "embedding")
     .filter((r) => r.distance <= maxDistance)
@@ -1425,28 +1437,36 @@ export function warmupAiSearch(): Promise<void> {
   return warmupPromise;
 }
 
+let imageRequest = 0;
 export function searchByImage(
   imagePath: string,
   limit = 20,
   allowedPhotoIds?: number[]
 ): Promise<Array<{ photoId: number; similarity: number }>> {
+  const request = ++imageRequest;
   return initVectorDB().then(() =>
-    withVectorDbOperation(() =>
-      performSearchByImage(imagePath, limit, allowedPhotoIds)
-    )
+    performSearchByImage(imagePath, limit, request, allowedPhotoIds)
   );
 }
 
 async function performSearchByImage(
   imagePath: string,
   limit: number,
+  request: number,
   allowedPhotoIds?: number[]
-): Promise<Array<{ photoId: number; similarity: number }>> {
+) {
+  const table = photoTable;
+  const fingerprint = getActiveEmbeddingRuntime()?.fingerprint;
   if (allowedPhotoIds?.length === 0) {
     return [];
   }
-  if (!(imagePath && fs.existsSync(imagePath))) {
-    console.warn("[AI] searchByImage: image file not found:", imagePath);
+  if (
+    !(
+      imagePath &&
+      (await fs.promises.stat(imagePath).catch(() => null))?.isFile()
+    ) ||
+    request !== imageRequest
+  ) {
     return [];
   }
 
@@ -1502,9 +1522,28 @@ async function performSearchByImage(
     return [];
   }
 
-  const rowCount = await photoTable.countRows();
-  return searchVector(queryVector, limit, Number.POSITIVE_INFINITY, rowCount, {
-    allowedPhotoIds,
-    deadline: Number.POSITIVE_INFINITY,
-  });
+  return withVectorDbOperation(
+    async () => {
+      if (
+        !table ||
+        table !== photoTable ||
+        fingerprint !== getActiveEmbeddingRuntime()?.fingerprint ||
+        request !== imageRequest
+      ) {
+        return [];
+      }
+      const rowCount = await table.countRows();
+      return searchVector(
+        queryVector,
+        limit,
+        Number.POSITIVE_INFINITY,
+        rowCount,
+        {
+          allowedPhotoIds,
+          deadline: Number.POSITIVE_INFINITY,
+        }
+      );
+    },
+    { kind: "search", count: 1 }
+  );
 }

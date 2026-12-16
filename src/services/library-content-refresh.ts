@@ -14,8 +14,10 @@ import {
 import type { LibraryRefreshMode } from "@/types/library-reliability";
 import { createLogger } from "@/utils/logger";
 import { resetEmbeddingRefreshRetry } from "./ai/embedding-refresh-retries";
+import { isEmbedding } from "./ai/state";
 import type { ColorVectorEntry } from "./ai/vector-db";
 import { FULL_FILE_HASH_VERSION } from "./file-hash";
+import { isLibraryForegroundBusy } from "./library-foreground";
 import { hashLibraryFile } from "./library-moves";
 import type { LibraryFileObservation } from "./library-source";
 import { invalidateVectorSearch } from "./search-revision";
@@ -521,9 +523,10 @@ function nextRefresh() {
   return db
     .select({ job: libraryRefreshJobs, row: photos })
     .from(libraryRefreshJobs)
-    .innerJoin(photos, eq(photos.id, libraryRefreshJobs.photoId))
+    .crossJoin(photos)
     .where(
       and(
+        eq(photos.id, libraryRefreshJobs.photoId),
         lt(libraryRefreshJobs.attempts, MAX_ATTEMPTS),
         eq(photos.sourceStatus, "available"),
         isNull(photos.deletedAt),
@@ -531,8 +534,8 @@ function nextRefresh() {
       )
     )
     .orderBy(libraryRefreshJobs.retryAt, libraryRefreshJobs.photoId)
-    .limit(1)
-    .get();
+    .limit(50)
+    .all();
 }
 
 async function drainRefresh(expectedGeneration: number): Promise<void> {
@@ -540,11 +543,12 @@ async function drainRefresh(expectedGeneration: number): Promise<void> {
   if (expectedGeneration !== generation) {
     return;
   }
-  if (isImportQueueBusy()) {
+  if (isImportQueueBusy() || isLibraryForegroundBusy()) {
     scheduleRefresh(1000);
     return;
   }
-  const next = nextRefresh();
+  const jobs = nextRefresh();
+  const next = jobs[0];
   if (!next) {
     return;
   }
@@ -553,15 +557,64 @@ async function drainRefresh(expectedGeneration: number): Promise<void> {
     scheduleRefresh(Math.min(5000, next.job.retryAt - now));
     return;
   }
-  await refreshOne(next, expectedGeneration);
+  const due = jobs.filter(
+    (item) => item.job.phase === "color" && item.job.retryAt <= now
+  );
+  if (next.job.phase === "color" && due.length > 1) {
+    await refreshColors(due, expectedGeneration);
+  } else {
+    await refreshOne(next, expectedGeneration);
+  }
   if (expectedGeneration === generation) {
-    scheduleRefresh(20);
+    scheduleRefresh(isEmbedding && next.job.phase === "color" ? 200 : 20);
   }
 }
 
-async function refreshOne(
-  { job, row }: NonNullable<ReturnType<typeof nextRefresh>>,
+async function refreshColors(
+  due: ReturnType<typeof nextRefresh>,
   expectedGeneration: number
+) {
+  const batch: ColorTask[] = [];
+  for (const item of due) {
+    if (expectedGeneration !== generation) {
+      return;
+    }
+    await refreshOne(item, expectedGeneration, batch);
+  }
+  const { upsertColorVectors } = await import("./ai/vector-db");
+  const current = () => expectedGeneration === generation;
+  const activeTasks = batch.filter((task) => task.current());
+  if (current() && activeTasks.length) {
+    try {
+      await upsertColorVectors(
+        activeTasks.map((task) => task.entry),
+        () => current() && activeTasks.every((task) => task.current())
+      );
+    } catch (error) {
+      for (const task of activeTasks) {
+        await task.fail(error);
+      }
+      return scheduleRefresh(20);
+    }
+    if (current() && activeTasks.every((task) => task.current())) {
+      for (const task of activeTasks) {
+        await task.complete();
+      }
+    }
+  }
+}
+
+interface ColorTask {
+  complete: () => Promise<void>;
+  current: () => boolean;
+  entry: Required<ColorVectorEntry>;
+  fail: (error: unknown) => Promise<void>;
+}
+
+async function refreshOne(
+  { job, row }: ReturnType<typeof nextRefresh>[number],
+  expectedGeneration: number,
+  batch?: ColorTask[]
 ): Promise<void> {
   const db = getDatabase();
   const match = and(
@@ -578,6 +631,36 @@ async function refreshOne(
     expectedGeneration === generation &&
     db === getDatabase() &&
     Boolean(db.select({ id: photos.id }).from(photos).where(match).get());
+  const fail = async (err: unknown) => {
+    if (!isCurrent()) {
+      return;
+    }
+    const attempts = job.attempts + 1;
+    db.transaction((tx) => {
+      if (!tx.select({ id: photos.id }).from(photos).where(match).get()) {
+        return;
+      }
+      tx.update(libraryRefreshJobs)
+        .set({ attempts, retryAt: Date.now() + 1000 * 2 ** attempts })
+        .where(jobMatch(job))
+        .run();
+      tx.update(photos)
+        .set({
+          refreshStatus: attempts >= MAX_ATTEMPTS ? "failed" : "pending",
+          refreshError:
+            err instanceof Error
+              ? err.message.slice(0, 300)
+              : "Photo refresh failed",
+        })
+        .where(match)
+        .run();
+    });
+    log.warn(
+      { err, photoId: row.id, attempts },
+      "Photo refresh did not complete"
+    );
+    await publish(row.id);
+  };
   try {
     const { preparePhotoRecord } = await import("./indexer");
     const { deleteDuelPreview } = await import("./thumbnailer");
@@ -592,18 +675,44 @@ async function refreshOne(
       return;
     }
     if (job.phase === "color") {
-      await publishColor(row, job.requestId);
-      if (!isCurrent()) {
-        return;
+      const complete = async () => {
+        if (!isCurrent()) {
+          return;
+        }
+        db.transaction((tx) => {
+          tx.update(photos)
+            .set({ refreshStatus: "ready", refreshError: null })
+            .where(match)
+            .run();
+          tx.delete(libraryRefreshJobs).where(jobMatch(job)).run();
+        });
+        await publish(row.id);
+      };
+      if (
+        batch &&
+        row.dominantColors &&
+        !alreadyRecovered(row, job.requestId)
+      ) {
+        const primary = JSON.parse(row.dominantColors)[0];
+        if (primary) {
+          batch.push({
+            entry: {
+              photoId: row.id,
+              contentRevision: row.contentRevision,
+              analysisGeneration: row.analysisGeneration,
+              r: primary.r,
+              g: primary.g,
+              b: primary.b,
+            },
+            current: isCurrent,
+            complete,
+            fail,
+          });
+          return;
+        }
       }
-      db.transaction((tx) => {
-        tx.update(photos)
-          .set({ refreshStatus: "ready", refreshError: null })
-          .where(match)
-          .run();
-        tx.delete(libraryRefreshJobs).where(jobMatch(job)).run();
-      });
-      await publish(row.id);
+      await publishColor(row, job.requestId);
+      await complete();
       return;
     }
     if (job.phase === "metadata") {
@@ -706,34 +815,7 @@ async function refreshOne(
       await publishPreparedPhoto(job, row, thumbnailPath);
     }
   } catch (err) {
-    if (!isCurrent()) {
-      return;
-    }
-    const attempts = job.attempts + 1;
-    db.transaction((tx) => {
-      if (!tx.select({ id: photos.id }).from(photos).where(match).get()) {
-        return;
-      }
-      tx.update(libraryRefreshJobs)
-        .set({ attempts, retryAt: Date.now() + 1000 * 2 ** attempts })
-        .where(jobMatch(job))
-        .run();
-      tx.update(photos)
-        .set({
-          refreshStatus: attempts >= MAX_ATTEMPTS ? "failed" : "pending",
-          refreshError:
-            err instanceof Error
-              ? err.message.slice(0, 300)
-              : "Photo refresh failed",
-        })
-        .where(match)
-        .run();
-    });
-    log.warn(
-      { err, photoId: row.id, attempts },
-      "Photo refresh did not complete"
-    );
-    await publish(row.id);
+    await fail(err);
   }
 }
 
@@ -745,6 +827,12 @@ function jobMatch(job: RefreshJob) {
   );
 }
 
+function alreadyRecovered(row: typeof photos.$inferSelect, requestId: number) {
+  return (
+    requestId === COLOR_RECOVERY_REQUEST_ID &&
+    row.colorRevision === row.contentRevision
+  );
+}
 async function publishColor(
   row: typeof photos.$inferSelect,
   requestId: number

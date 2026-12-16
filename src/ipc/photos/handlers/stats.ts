@@ -2032,66 +2032,61 @@ async function scanDuplicates(
     // Sort by distance (lower = more likely duplicate)
     candidates.sort((a, b) => a.phashDistance - b.phashDistance);
 
-    const uniqueIds = new Set<number>();
-    for (const c of candidates) {
-      if (c.matchType === "exact") {
-        continue;
-      }
-      uniqueIds.add(c.photoAId);
-      uniqueIds.add(c.photoBId);
-    }
-
     let exactOnly = false;
-    let vectors: Map<number, number[]> = new Map();
+    let confirmedPairs: CandidatePair[] = [];
+    const duplicateConfirmationSimilarity = embeddingThreshold;
     try {
-      if (uniqueIds.size) {
-        vectors = await getPhotoVectors(Array.from(uniqueIds), true);
+      for (let offset = 0; offset < candidates.length; offset += 128) {
+        const page = candidates.slice(offset, offset + 128);
+        const ids = [
+          ...new Set(
+            page.flatMap((c) =>
+              c.matchType === "exact" ? [] : [c.photoAId, c.photoBId]
+            )
+          ),
+        ];
+        const vectors = ids.length
+          ? await getPhotoVectors(ids, true)
+          : new Map<number, number[]>();
+        context.assertCurrent();
+        for (const c of page) {
+          if (c.matchType === "exact") {
+            // Exact SHA-256 match �?no CLIP needed
+            confirmedPairs.push(c);
+            continue;
+          }
+
+          const vecA = vectors.get(c.photoAId);
+          const vecB = vectors.get(c.photoBId);
+
+          if (vecA && vecB && vecA.length === vecB.length) {
+            const sim = cosineSimilarity(vecA, vecB);
+            if (sim >= duplicateConfirmationSimilarity) {
+              c.clipSimilarity = Math.round(sim * 10_000) / 10_000;
+              c.matchType = "clip_confirmed";
+              confirmedPairs.push(c);
+            }
+          } else if (c.phashDistance <= 3) {
+            // No vectors: use distance-based confidence
+            // High confidence without CLIP
+            confirmedPairs.push(c);
+          } else if (c.phashDistance <= phashThreshold) {
+            // distance 4-8 without vectors: keep as pending for manual review
+            c.matchType = "phash";
+            confirmedPairs.push(c);
+          }
+        }
       }
     } catch {
       context.assertCurrent();
-      if (!candidates.some((pair) => pair.matchType === "exact")) {
+      exactOnly = true;
+      confirmedPairs = candidates.filter((c) => c.matchType === "exact");
+      if (!confirmedPairs.length) {
         throw new Error(
           "VECTOR_UNAVAILABLE: Could not verify duplicate candidates"
         );
       }
-      // Never downgrade a failed verification to a pHash-only deletion suggestion.
-      exactOnly = true;
     }
-
-    const confirmedPairs: CandidatePair[] = [];
-    const duplicateConfirmationSimilarity = embeddingThreshold;
-
-    for (const c of candidates) {
-      if (c.matchType === "exact") {
-        // Exact SHA-256 match �?no CLIP needed
-        confirmedPairs.push(c);
-        continue;
-      }
-
-      if (exactOnly) {
-        continue;
-      }
-      const vecA = vectors.get(c.photoAId);
-      const vecB = vectors.get(c.photoBId);
-
-      if (vecA && vecB && vecA.length === vecB.length) {
-        const sim = cosineSimilarity(vecA, vecB);
-        if (sim >= duplicateConfirmationSimilarity) {
-          c.clipSimilarity = Math.round(sim * 10_000) / 10_000;
-          c.matchType = "clip_confirmed";
-          confirmedPairs.push(c);
-        }
-      } else if (c.phashDistance <= 3) {
-        // No vectors: use distance-based confidence
-        // High confidence without CLIP
-        confirmedPairs.push(c);
-      } else if (c.phashDistance <= phashThreshold) {
-        // distance 4-8 without vectors: keep as pending for manual review
-        c.matchType = "phash";
-        confirmedPairs.push(c);
-      }
-    }
-
     const stagedPairs = confirmedPairs.map((pair, index) => ({
       ...pair,
       id: index + 1,

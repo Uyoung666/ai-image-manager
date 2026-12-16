@@ -1778,6 +1778,7 @@
   "aiPaused": "一時停止中",
   "aiComplete": "完了！",
   "aiRepairingIndex": "インデックスを再構築しています…",
+  "aiPersistenceProgress": "推論済み {{inferred}} 枚、保存待ち {{pending}} 枚",
   "aiIndexingProgress": "インデックス作成中 {{processed}}/{{total}}",
   "aiResume": "再開",
   "aiPause": "一時停止",

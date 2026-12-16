@@ -89,10 +89,15 @@ export function currentLanceRows<T extends Record<string, unknown>>(
       current.set(row.id, row.version);
     }
   }
-  return rows.filter(
-    (row) =>
-      current.get(Number(row.photo_id)) === Number(row.content_revision ?? 0)
-  );
+  const seen = new Set<number>();
+  return rows.filter((row) => {
+    const id = Number(row.photo_id);
+    if (current.get(id) !== Number(row.content_revision ?? 0) || seen.has(id)) {
+      return false;
+    }
+    seen.add(id);
+    return true;
+  });
 }
 
 export function photoWorkVersionMatch(version: PhotoWorkVersion) {
@@ -137,10 +142,15 @@ export function lancePhotoRevisionFilter(
     })
     .from(photos)
     .where(
-      or(
-        sql`${photos.contentRevision} > 0`,
-        ne(completed, photos.contentRevision),
-        sql`${photos.deletedAt} IS NOT NULL`
+      and(
+        allowedIds && allowedIds.length <= 500
+          ? inArray(photos.id, [...allowedIds])
+          : undefined,
+        or(
+          sql`${photos.contentRevision} > 0`,
+          ne(completed, photos.contentRevision),
+          sql`${photos.deletedAt} IS NOT NULL`
+        )
       )
     )
     .all();

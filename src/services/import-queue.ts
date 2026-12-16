@@ -5,6 +5,10 @@ import { getDatabase } from "@/db";
 import { exifData, folders, photos, photoTags } from "@/db/schema";
 import { invalidateCountCache } from "@/ipc/photos/handlers/listing";
 import { invalidateIndexStatsCache } from "@/ipc/photos/handlers/stats";
+import {
+  drainVectorRemovals,
+  queueVectorRemoval,
+} from "@/services/ai/removal-journal";
 import { deleteColorVectors, deletePhotoVectors } from "@/services/ai-embedder";
 import { requestAutoIndex } from "@/services/ai-index-scheduler";
 import { reloadFolderMatcher } from "@/services/folder-matcher";
@@ -14,6 +18,7 @@ import {
   stopScanning as stopScanningService,
   watchFolder,
 } from "@/services/indexer";
+import { cleanThumbnails, idBatches } from "@/services/library-batches";
 import { getSetting, setSetting } from "@/services/settings-manager";
 import { deletePhotoThumbnails } from "@/services/thumbnailer";
 import { importPathKey, normalizeImportFolderPath } from "@/utils/import-path";
@@ -228,38 +233,40 @@ function dequeueTask(): ImportTask | null {
 // ── Cancel cleanup ──────────────────────────────────────────────────
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Cancellation cleanup must remove photos, vectors, thumbnails, and folders in one lifecycle path.
-function cleanupCancelledImport(
+async function cleanupCancelledImport(
   folderId: number,
   newPhotoIds: number[],
   folderExisted: boolean,
   createdFolderIds: number[]
-): void {
+): Promise<void> {
   const db = getDatabase();
 
   if (newPhotoIds.length > 0) {
-    const records = db
-      .select({ id: photos.id, path: photos.path })
-      .from(photos)
-      .where(inArray(photos.id, newPhotoIds))
-      .all();
+    const records = idBatches(newPhotoIds).flatMap((chunk) =>
+      db
+        .select({ id: photos.id, path: photos.path })
+        .from(photos)
+        .where(inArray(photos.id, chunk))
+        .all()
+    );
 
     db.transaction(() => {
-      db.delete(exifData).where(inArray(exifData.photoId, newPhotoIds)).run();
-      db.delete(photoTags).where(inArray(photoTags.photoId, newPhotoIds)).run();
-      db.delete(photos).where(inArray(photos.id, newPhotoIds)).run();
+      queueVectorRemoval(db, newPhotoIds);
+      for (const chunk of idBatches(newPhotoIds)) {
+        db.delete(exifData).where(inArray(exifData.photoId, chunk)).run();
+        db.delete(photoTags).where(inArray(photoTags.photoId, chunk)).run();
+        db.delete(photos).where(inArray(photos.id, chunk)).run();
+      }
     });
-
-    for (const r of records) {
-      deletePhotoThumbnails(r.path);
-    }
-    Promise.all([
-      deletePhotoVectors(newPhotoIds),
-      deleteColorVectors(newPhotoIds),
-    ]).catch(() => {
-      /* best-effort */
-    });
+    await Promise.allSettled([
+      drainVectorRemovals(db, deletePhotoVectors, deleteColorVectors),
+      cleanThumbnails(
+        records.map((r) => r.path),
+        deletePhotoThumbnails
+      ),
+    ]);
   }
-
+  const created = new Set(createdFolderIds);
   if (!folderExisted) {
     const descendantIds: number[] = [];
     const visited = new Set<number>([folderId]);
@@ -298,7 +305,7 @@ function cleanupCancelledImport(
         .get();
       if (
         !(hasPhotos || hasChildren) &&
-        (fid === folderId || createdFolderIds.includes(fid))
+        (fid === folderId || created.has(fid))
       ) {
         db.delete(folders).where(eq(folders.id, fid)).run();
       }
@@ -381,7 +388,7 @@ async function runScanPhase(task: ImportTask): Promise<boolean> {
   }
   if (result.cancelled) {
     if (task.source !== "background") {
-      cleanupCancelledImport(
+      await cleanupCancelledImport(
         result.folderId,
         result.newPhotoIds,
         result.folderExisted,

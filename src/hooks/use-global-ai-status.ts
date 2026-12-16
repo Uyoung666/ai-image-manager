@@ -58,6 +58,10 @@ interface ScanPayload {
 interface AiProgressPayload {
   channel: "ai-progress";
   downloadPercent?: number;
+  failed?: number;
+  inferred?: number;
+  pendingPersistence?: number;
+  persisted?: number;
   phase:
     | "idle"
     | "loading"
@@ -230,8 +234,9 @@ function getAiSnapshot(ai: AiProgressPayload | null) {
           ? "正在修复向量数据库..."
           : `正在初始化 AI 模型... ${aiPct}%`;
     } else if (ai.phase === "embedding") {
-      aiPct = clampPct(ai.processed, ai.total);
-      aiText = `AI 特征提取 ${ai.processed}/${ai.total}`;
+      const saved = ai.persisted ?? ai.processed;
+      aiPct = clampPct(saved, ai.total);
+      aiText = `AI 特征提取 ${saved}/${ai.total}`;
     } else if (ai.phase === "tagging") {
       aiPct = clampPct(ai.processed, ai.total);
       aiText = `AI 标签生成 ${ai.processed}/${ai.total}`;
@@ -611,7 +616,11 @@ function useGlobalAiStatusState(): GlobalAiProgress {
         setAi({
           channel: "ai-progress" as const,
           phase: p.phase,
-          processed: p.processed,
+          processed: p.persisted ?? p.processed,
+          persisted: p.persisted,
+          inferred: p.inferred,
+          pendingPersistence: p.pendingPersistence,
+          failed: p.failed,
           total: p.total,
           downloadPercent: p.downloadPercent,
         });

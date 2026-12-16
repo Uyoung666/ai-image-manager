@@ -18,11 +18,15 @@ interface AiProgress {
   downloadPercent?: number;
   error?: string;
   errorCode?: EmbeddingWorkerFailureCode;
+  failed?: number;
   failureSummary?: EmbeddingFailureSummary;
+  inferred?: number;
   isActive: boolean;
   isModelLoaded: boolean;
   isPaused?: boolean;
   loadingStartedAt?: number | null;
+  pendingPersistence?: number;
+  persisted?: number;
   phase:
     | "idle"
     | "loading"
@@ -33,10 +37,6 @@ interface AiProgress {
     | "tag-error"
     | "repairing";
   processed: number;
-  readiness?: Pick<
-    AiStatus,
-    "rebuildRequired" | "vectorCompatibility" | "vectorBuildState"
-  > | null;
   repairReason?: string;
   total: number;
 }
@@ -57,102 +57,74 @@ export function AiProgressBar({
   const [rebuildError, setRebuildError] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const mutationRef = useRef(false);
-  const pollingRef = useRef(false);
+  const [readiness, setReadiness] = useState<Pick<
+    AiStatus,
+    "rebuildRequired" | "vectorBuildState"
+  > | null>(null);
+  const canCheck = Boolean(
+    progress && !progress.isActive && !progress.isPaused && !isRebuilding
+  );
+  useEffect(() => {
+    if (!canCheck) {
+      setReadiness(null);
+      return;
+    }
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = async () => {
+      const status = await aiActions.getStatus().catch(() => null);
+      if (disposed) {
+        return;
+      }
+      setReadiness(status);
+      timer = setTimeout(check, 5000);
+    };
+    check();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [canCheck]);
 
   const fetchProgress = useCallback(async () => {
     try {
-      const [result, readiness] = await Promise.all([
-        aiActions.getProgress(),
-        aiActions.getStatus().catch(() => null),
-      ]);
-      return { ...result, readiness } as AiProgress;
+      const result = await aiActions.getProgress();
+      return {
+        ...result,
+        processed: result.persisted ?? result.processed,
+      } as AiProgress;
     } catch {
       return null;
     }
   }, []);
 
+  const refreshNow = useRef<(() => Promise<void>) | null>(null);
   useEffect(() => {
     let disposed = false;
-    fetchProgress().then((p) => {
-      if (!disposed && p) {
+    let timer: ReturnType<typeof setTimeout>;
+    let sequence = 0;
+    const refresh = async () => {
+      clearTimeout(timer);
+      const request = ++sequence;
+      const p = await fetchProgress();
+      if (disposed || request !== sequence) {
+        return;
+      }
+      if (p) {
         setProgress(p);
       }
-    });
-
+      timer = setTimeout(refresh, p?.isActive ? 500 : 2000);
+    };
+    refreshNow.current = refresh;
+    refresh();
+    const unsubscribe = aiActions.onProgress(refresh);
     return () => {
       disposed = true;
+      clearTimeout(timer);
+      refreshNow.current = null;
+      unsubscribe();
     };
   }, [fetchProgress]);
-
-  // Poll while active (fast: 500ms)
-  useEffect(() => {
-    if (!progress?.isActive || pollingRef.current) {
-      return;
-    }
-
-    pollingRef.current = true;
-    let timer: ReturnType<typeof setTimeout>;
-    let disposed = false;
-
-    const poll = async () => {
-      const p = await fetchProgress();
-      if (disposed) {
-        return;
-      }
-      if (p) {
-        setProgress(p);
-      }
-      if (p?.isActive) {
-        timer = setTimeout(poll, 500);
-      } else {
-        pollingRef.current = false;
-      }
-    };
-
-    timer = setTimeout(poll, 500);
-
-    return () => {
-      disposed = true;
-      clearTimeout(timer);
-      pollingRef.current = false;
-    };
-  }, [progress?.isActive, fetchProgress]);
-
-  // Slow poll when idle — detects auto-started embeddings (e.g. after folder import)
-  const slowPollRef = useRef(false);
-  useEffect(() => {
-    if (progress?.isActive || slowPollRef.current) {
-      return;
-    }
-
-    slowPollRef.current = true;
-    let timer: ReturnType<typeof setTimeout>;
-    let disposed = false;
-
-    const poll = async () => {
-      const p = await fetchProgress();
-      if (disposed) {
-        return;
-      }
-      if (p) {
-        setProgress(p);
-      }
-      // Stop slow poll once embedding is detected (fast poll takes over)
-      if (p?.isActive) {
-        slowPollRef.current = false;
-        return;
-      }
-      timer = setTimeout(poll, 2000);
-    };
-
-    timer = setTimeout(poll, 2000);
-
-    return () => {
-      disposed = true;
-      clearTimeout(timer);
-      slowPollRef.current = false;
-    };
-  }, [progress?.isActive, fetchProgress]);
 
   useEffect(() => {
     if (!progress) {
@@ -190,12 +162,7 @@ export function AiProgressBar({
           t("busy" in result && result.busy ? "aiIndexBusy" : "aiInitFailed")
         );
       }
-      const p = await fetchProgress();
-      if (p) {
-        setProgress(p);
-      } else {
-        setProgress(null);
-      }
+      await refreshNow.current?.();
     } catch {
       setLastError(t("aiInitFailed"));
     } finally {
@@ -267,8 +234,7 @@ export function AiProgressBar({
     (!progress?.controlState || progress.controlState === "idle");
   if (
     isRebuilding ||
-    (!progress?.isActive &&
-      (progress?.readiness?.rebuildRequired || idleRebuildError))
+    (!progress?.isActive && (readiness?.rebuildRequired || idleRebuildError))
   ) {
     let description = "aiIndexRebuildDescription";
     if (isRebuilding) {
@@ -439,7 +405,7 @@ export function AiProgressBar({
 
   // Complete state: show re-index button for newly added photos
   if (!progress.isActive && progress.phase === "complete") {
-    const incompleteBuild = progress.readiness?.vectorBuildState === "building";
+    const incompleteBuild = readiness?.vectorBuildState === "building";
     const completePercent =
       progress.total > 0
         ? Math.round((progress.processed / progress.total) * 100)
@@ -526,6 +492,18 @@ export function AiProgressBar({
           style={{ width: `${pct}%` }}
         />
       </div>
+      {progress.phase === "embedding" &&
+        Boolean(progress.pendingPersistence) && (
+          <p
+            aria-live="polite"
+            className="mt-2 break-words text-[12px] text-muted-foreground"
+          >
+            {t("aiPersistenceProgress", {
+              inferred: progress.inferred ?? progress.processed,
+              pending: progress.pendingPersistence,
+            })}
+          </p>
+        )}
       {progress.currentFile && (
         <Tooltip>
           <TooltipTrigger asChild>

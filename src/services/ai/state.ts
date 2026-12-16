@@ -29,8 +29,12 @@ export interface EmbedProgress {
   downloadPercent?: number;
   error?: string;
   errorCode?: EmbeddingWorkerFailureCode;
+  failed?: number;
   failureSummary?: EmbeddingFailureSummary;
+  inferred?: number;
   loadingStartedAt?: number | null;
+  pendingPersistence?: number;
+  persisted?: number;
   phase:
     | "idle"
     | "loading"
@@ -137,6 +141,12 @@ export function setIsAiIndexResetting(value: boolean): void {
   isAiIndexResetting = value;
 }
 export function beginEmbeddingRun(): number {
+  if (
+    activeEmbeddingRunId > 0 &&
+    (aiControlState === "idle" || aiControlState === "paused")
+  ) {
+    clearWrittenPhotoIdsForRun(activeEmbeddingRunId);
+  }
   const runId = ++nextEmbeddingRunId;
   activeEmbeddingRunId = runId;
   writtenPhotoIds = new Set();
@@ -166,6 +176,7 @@ export function finishEmbeddingRun(
   }
   setAiControlState(nextState);
   if (nextState === "idle") {
+    clearWrittenPhotoIdsForRun(runId);
     activeEmbeddingRunId = 0;
   }
   return true;

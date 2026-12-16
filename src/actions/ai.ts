@@ -3,6 +3,18 @@ import { ipc } from "@/ipc/manager";
 /** Status includes automatic scheduling state separately from vector coverage. */
 export const aiActions = {
   getProgress: () => ipc.client.photos.getAiProgress({}),
+  onProgress: (refresh: () => void) => {
+    const receive = (event: MessageEvent) => {
+      if (
+        event.data?.channel === "ai-progress" ||
+        event.data?.channel === "ai-embedding-done"
+      ) {
+        refresh();
+      }
+    };
+    window.addEventListener("message", receive);
+    return () => window.removeEventListener("message", receive);
+  },
   getStatus: () => ipc.client.photos.getAiStatus({ loadModel: false }),
   start: () => ipc.client.photos.startAiIndexing({}),
   pause: () => ipc.client.photos.pauseAiIndexing({}),

@@ -55,6 +55,7 @@ export const folders = sqliteTable(
     lastWatcherEventAt: integer("last_watcher_event_at"),
   },
   (table) => ({
+    lowerPathIdx: index("idx_folders_lower_path").on(sql`lower(${table.path})`),
     parentIdIdx: index("idx_folders_parent_id").on(table.parentId),
   })
 );
@@ -678,23 +679,29 @@ export const libraryMoveCandidates = sqliteTable(
   })
 );
 
-export const libraryRefreshJobs = sqliteTable("library_refresh_jobs", {
-  photoId: integer("photo_id")
-    .primaryKey()
-    .references(() => photos.id, {
-      onDelete: "cascade",
-    }),
-  contentRevision: integer("content_revision").notNull(),
-  requestId: integer("request_id").notNull().default(0),
-  phase: text("phase", { enum: ["metadata", "color", "preview"] })
-    .notNull()
-    .default("metadata"),
-  repairPreview: integer("repair_preview", { mode: "boolean" })
-    .notNull()
-    .default(false),
-  attempts: integer("attempts").notNull().default(0),
-  retryAt: integer("retry_at").notNull().default(0),
-});
+export const libraryRefreshJobs = sqliteTable(
+  "library_refresh_jobs",
+  {
+    photoId: integer("photo_id")
+      .primaryKey()
+      .references(() => photos.id, {
+        onDelete: "cascade",
+      }),
+    contentRevision: integer("content_revision").notNull(),
+    requestId: integer("request_id").notNull().default(0),
+    phase: text("phase", { enum: ["metadata", "color", "preview"] })
+      .notNull()
+      .default("metadata"),
+    repairPreview: integer("repair_preview", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    attempts: integer("attempts").notNull().default(0),
+    retryAt: integer("retry_at").notNull().default(0),
+  },
+  (table) => ({
+    dueIdx: index("idx_library_refresh_due").on(table.retryAt, table.photoId),
+  })
+);
 
 export const faceVectors = sqliteTable(
   "face_vectors",

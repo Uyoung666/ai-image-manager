@@ -69,12 +69,8 @@ export const cancelAiIndexing = os.handler(async () => {
   const runId = activeEmbeddingRunId;
   const stateBeforeCancel = aiControlState;
   cancelEmbedding();
-  // Clean up any partially embedded data from the current session.
-  // This covers both the case where embedAllPhotos is still running
-  // (cancel flag will trigger cleanup inside the loop) and the case
-  // where it was already paused (cleanup must happen here explicitly).
-  await cleanupPartialEmbedding(runId);
   if (stateBeforeCancel === "paused" || stateBeforeCancel === "idle") {
+    await cleanupPartialEmbedding(runId);
     // No embedAllPhotos loop is still alive to settle this run.
     setCurrentProgress({
       processed: 0,
@@ -88,6 +84,9 @@ export const cancelAiIndexing = os.handler(async () => {
     } else {
       setAiControlState("idle");
     }
+  } else {
+    const { waitForEmbeddingTasks } = await import("@/services/ai/embedder");
+    await waitForEmbeddingTasks();
   }
   return { cancelled: true };
 });
@@ -123,7 +122,8 @@ export const resumeAiIndexing = os.handler(() => {
 });
 
 export const getAiProgress = os.handler(() => {
-  return getEmbeddingProgress();
+  const progress = getEmbeddingProgress();
+  return { ...progress, processed: progress.persisted ?? progress.processed };
 });
 
 export const getAiStatus = os

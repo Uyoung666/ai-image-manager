@@ -43,14 +43,111 @@ type WatchMessage =
 const workerSource = `
 const {parentPort,workerData}=require('node:worker_threads');
 const watchers=new Map();
+const fs=require("node:fs");
+const path=require("node:path");
+const {EventEmitter}=require("node:events");
+
+function nativeWatch(directory,options){
+ const root=path.resolve(directory);
+ const events=new EventEmitter();
+ const pending=new Map();
+ const recent=new Map();
+ const {pollInterval,stabilityThreshold}=options.awaitWriteFinish;
+ let closed=false, running=false, dirty=false, overflow=0;
+ const markDirty=()=>{dirty=true;};
+ const listener=(event,name)=>{
+  if(closed)return;
+  if(!name){markDirty();return;}
+  const target=path.resolve(root,name);
+  const relative=path.relative(root,target);
+  if(!relative || path.isAbsolute(relative) || relative===".." || relative.startsWith(".."+path.sep))return;
+  if(options.depth!=null && relative.split(path.sep).length>options.depth+1)return;
+  if(options.ignored.some(pattern=>pattern.test(target)))return;
+  if(pending.size>=2048&&!pending.has(target)){overflow++;markDirty();return;}
+  pending.set(target,{due:Date.now()+300});
+ };
+ const watcher=fs.watch(root,{recursive:true},listener);
+ watcher.on("error",error=>{if(!closed)events.emit("error",error);});
+ const probe=async ([target,item])=>{
+  const current=()=>!closed && pending.get(target)===item;
+  try{
+   const stat=await fs.promises.lstat(target);
+   if(!current())return;
+   if(stat.isSymbolicLink() || !(stat.isFile()||stat.isDirectory())){pending.delete(target);return;}
+   if(stat.isFile()){
+    const signature=[stat.size,stat.mtimeMs,stat.ctimeMs].join(":");
+    if(item.signature!==signature){
+     item.signature=signature;
+     item.stable=Date.now()+stabilityThreshold;
+    }
+    if(Date.now()<item.stable){item.due=Date.now()+pollInterval;return;}
+   }
+   const physical=await fs.promises.realpath(target);
+   if(!current())return;
+   pending.delete(target);
+   if(physical.toLowerCase()!==target.toLowerCase())return;
+   const kind=stat.isDirectory()?"dir":"file";
+   const known=recent.get(target);
+   recent.delete(target);
+   if(recent.size>=2048)recent.delete(recent.keys().next().value);
+   recent.set(target,kind);
+   if(kind==="dir" && known==="dir")return;
+   events.emit(kind==="dir"?"addDir":known==="file"?"change":"add",target);
+  }catch(error){
+   if(!current())return;
+   pending.delete(target);
+   if(error.code!=="ENOENT"){markDirty();return;}
+   try{
+    if(!(await fs.promises.stat(root)).isDirectory())return;
+   }catch(rootError){if(!closed)events.emit("error",rootError);return;}
+   if(closed||pending.has(target))return;
+   const known=recent.get(target);
+   recent.delete(target);
+   events.emit(known==="dir"?"unlinkDir":"unlink",target);
+   if(!known)markDirty();
+  }
+ };
+ const tick=async()=>{
+  if(closed||running)return;
+  running=true;
+  try{
+   const due=[];
+   for(const entry of pending){
+    if(entry[1].due<=Date.now())due.push(entry);
+    if(due.length>=128)break;
+   }
+   let cursor=0;
+   await Promise.all(Array.from({length:Math.min(4,due.length)},async()=>{
+    while(!closed&&cursor<due.length)await probe(due[cursor++]);
+   }));
+   if(!closed && dirty){
+    dirty=false;
+    if(overflow)console.info("[Watcher]",{watcherOverflow:overflow,watcherRoots:watchers.size});
+    overflow=0;
+    events.emit("addDir",root);
+   }
+  }finally{running=false;}
+ };
+ const timer=setInterval(()=>tick().catch(error=>{if(!closed)events.emit("error",error);}),pollInterval);
+ events.close=()=>{
+  closed=true;
+  clearInterval(timer);
+  pending.clear();
+  recent.clear();
+  watcher.close();
+ };
+ queueMicrotask(()=>{if(!closed)events.emit("ready");});
+ return events;
+}
+
 const wire=error=>({message:String(error?.message??error),code:error?.code,syscall:error?.syscall});
 const post=message=>parentPort.postMessage(message);
 (async()=>{
- const {default:chokidar}=await import(workerData.moduleUrl);
+ const watch=process.platform==="win32"?nativeWatch:(await import(workerData.moduleUrl)).default.watch;
  parentPort.on('message',async message=>{
   if(message.type==='watch'){
    try{
-    const watcher=chokidar.watch(message.path,message.options);
+    const watcher=watch(message.path,message.options);
     watchers.set(message.id,watcher);
     watcher.on('error',error=>post({type:'error',id:message.id,error:wire(error)}));
     for(const event of ['add','change','unlink','addDir','unlinkDir'])watcher.on(event,path=>post({type:'event',id:message.id,event,path}));

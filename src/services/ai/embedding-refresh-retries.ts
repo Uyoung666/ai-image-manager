@@ -69,19 +69,36 @@ export function planEmbeddingRetries(
   now: number,
   deferredSources?: ReadonlyMap<number, number>
 ) {
-  const rows = db
-    .select({
-      id: photos.id,
-      fileRevision: photos.fileRevision,
-      ...retryColumns,
-    })
-    .from(photos)
-    .where(pendingEmbedding)
-    .all();
+  // The common case has no deferred paths and only a handful of failed
+  // photos. Avoid materializing every pending photo on each scheduler tick.
+  const retries = deferredSources?.size
+    ? pendingEmbedding
+    : and(pendingEmbedding, gt(photos.embeddingRefreshAttempts, 0));
+  function* candidates() {
+    let cursor = 0;
+    while (true) {
+      const page = db
+        .select({
+          id: photos.id,
+          fileRevision: photos.fileRevision,
+          ...retryColumns,
+        })
+        .from(photos)
+        .where(and(retries, gt(photos.id, cursor)))
+        .orderBy(photos.id)
+        .limit(500)
+        .all();
+      yield* page;
+      if (page.length < 500) {
+        return;
+      }
+      cursor = page.at(-1)?.id ?? cursor;
+    }
+  }
   const excludePhotoIds = new Set<number>();
   let failedPhotoCount = 0;
   let retryAt = Number.POSITIVE_INFINITY;
-  for (const row of rows) {
+  for (const row of candidates()) {
     const attempts = attemptsForCurrentFile(row);
     // A move can reach the filesystem before the catalogue watcher.
     const deferredRevision = deferredSources?.get(row.id);
@@ -100,7 +117,15 @@ export function planEmbeddingRetries(
   return {
     excludePhotoIds,
     failedPhotoCount,
-    hasWork: rows.length > excludePhotoIds.size,
+    hasWork: Boolean(
+      db
+        .select({ id: photos.id })
+        .from(photos)
+        .where(pendingEmbedding)
+        .limit(1)
+        .offset(excludePhotoIds.size)
+        .get()
+    ),
     retryAt: Number.isFinite(retryAt) ? retryAt : undefined,
   };
 }

@@ -84,6 +84,20 @@ it("backs up committed WAL contents before migrating and retains catalogue relat
     backup.close();
   }
   migrate(db, { migrationsFolder: "drizzle" });
+  const plan = (query: string) =>
+    sqlite
+      .prepare(`EXPLAIN QUERY PLAN ${query}`)
+      .all()
+      .map((row) => (row as { detail: string }).detail)
+      .join(" ");
+  const due = plan(
+    "SELECT jobs.photo_id FROM library_refresh_jobs jobs CROSS JOIN photos p WHERE jobs.attempts < 4 AND p.id = jobs.photo_id AND jobs.content_revision = p.content_revision ORDER BY jobs.retry_at, jobs.photo_id LIMIT 50"
+  );
+  expect(due).toContain("idx_library_refresh_due");
+  expect(due).not.toContain("TEMP B-TREE");
+  expect(plan("SELECT id FROM folders WHERE lower(path) = 'source'")).toContain(
+    "idx_folders_lower_path"
+  );
   expect(
     sqlite
       .prepare(

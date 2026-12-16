@@ -150,6 +150,33 @@ function restartWatches(): void {
   startWatching(notifyLibraryChange);
 }
 
+const dirtyRoots = new Set<string>();
+let dirtyTimer: ReturnType<typeof setTimeout> | undefined;
+function watcherChanged(root: string, dirty = false) {
+  if (!dirty) {
+    resume();
+    return;
+  }
+  if (stopped || startupScheduledAt !== undefined) {
+    return;
+  }
+  dirtyRoots.add(root);
+  dirtyTimer ??= setTimeout(() => {
+    dirtyTimer = undefined;
+    if (!stopped) {
+      for (const folder of dirtyRoots) {
+        try {
+          enqueueImport(folder, "background");
+        } catch {
+          log.warn("Watcher reconciliation deferred");
+        }
+      }
+    }
+    dirtyRoots.clear();
+  }, RECONCILIATION_DELAY_MS);
+  dirtyTimer.unref?.();
+}
+
 function resume(): void {
   // Keep the startup deadline bounded even if watcher readiness keeps arriving.
   if (stopped || (startupScheduledAt !== undefined && checking)) {
@@ -179,7 +206,7 @@ export function startLibraryReconciliation(): void {
   startAutoIndexScheduler(isBusy);
   startLibraryContentRefresh();
   startLibraryHashBackfill(() => startupScheduledAt !== undefined || isBusy());
-  setWatcherReconciliationCallback(resume);
+  setWatcherReconciliationCallback(watcherChanged);
   powerMonitor.on("resume", resume);
   // The shared check also covers roots whose watcher never becomes ready.
   resume();
@@ -188,6 +215,9 @@ export function startLibraryReconciliation(): void {
 
 export async function stopLibraryReconciliation(): Promise<void> {
   stopped = true;
+  clearTimeout(dirtyTimer);
+  dirtyTimer = undefined;
+  dirtyRoots.clear();
   clearTimeout(timer);
   clearTimeout(checking);
   checking = undefined;
@@ -202,6 +232,8 @@ export async function stopLibraryReconciliation(): Promise<void> {
   await explicitCheck;
   await stopLibraryHashBackfill();
   await stopLibraryContentRefresh();
+  const { stopAdvancedExifEnrichment } = await import("./advanced-exif");
+  await stopAdvancedExifEnrichment();
   await aiStop;
   await waitForEmbeddingTasks();
   if (activeEmbeddingRunId > 0) {

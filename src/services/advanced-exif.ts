@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { BrowserWindow } from "electron";
 import { exiftool } from "exiftool-vendored";
@@ -22,9 +21,10 @@ import {
   type PhotoMetadata,
 } from "@/types/photo-metadata";
 import { registerGalleryCleanup } from "@/utils/gallery-lifecycle";
+import { isEmbedding } from "./ai/state";
+import { isLibraryForegroundBusy } from "./library-foreground";
 
 export const ADVANCED_EXIF_PARSER_VERSION = CONTENT_CREDENTIALS_PARSER_VERSION;
-const YIELD_MS = 150;
 
 let running = false;
 let paused = false;
@@ -95,7 +95,7 @@ async function importQueueBusy(): Promise<boolean> {
 async function waitUntilAvailable(expectedGeneration: number): Promise<void> {
   while (
     expectedGeneration === generation &&
-    (paused || (await importQueueBusy()))
+    (paused || isLibraryForegroundBusy() || (await importQueueBusy()))
   ) {
     broadcast();
     await delay(500);
@@ -104,7 +104,8 @@ async function waitUntilAvailable(expectedGeneration: number): Promise<void> {
 
 async function enrichPhoto(
   photo: PhotoWorkVersion,
-  expectedGeneration: number
+  expectedGeneration: number,
+  commits: Array<() => void>
 ): Promise<void> {
   const db = getDatabase();
   const isCurrent = () =>
@@ -124,31 +125,10 @@ async function enrichPhoto(
   if (!isCurrent()) {
     return;
   }
-  const base = {
-    photoId: photo.id,
-    parserVersion: ADVANCED_EXIF_PARSER_VERSION,
-  };
-  db.insert(advancedExifData)
-    .values({ ...base, status: "processing" })
-    .onConflictDoUpdate({
-      target: advancedExifData.photoId,
-      set: { status: "processing", errorMessage: null },
-    })
-    .run();
-
-  if (!fs.existsSync(photo.path)) {
-    db.update(advancedExifData)
-      .set({
-        status: "failed",
-        enrichedAt: Date.now(),
-        errorMessage: "Source file is missing",
-      })
-      .where(eq(advancedExifData.photoId, photo.id))
-      .run();
-    throw new Error("Source file is missing");
-  }
-
   try {
+    if (!((await photoWorkFileUnchanged(photo)) && isCurrent())) {
+      throw new Error("Source changed before metadata read");
+    }
     const raw = (await exiftool.readRaw(photo.path, {
       readArgs: ["-G1", "-a", "-s", "-struct"],
     })) as Record<string, unknown>;
@@ -166,35 +146,45 @@ async function enrichPhoto(
       serialized.vendor,
     ].some(Boolean);
 
-    db.update(advancedExifData)
-      .set({
-        ...serialized,
-        status: hasAdvancedValue ? "complete" : "partial",
-        parserVersion: ADVANCED_EXIF_PARSER_VERSION,
-        enrichedAt: Date.now(),
-        errorMessage: null,
-      })
-      .where(eq(advancedExifData.photoId, photo.id))
-      .run();
+    commits.push(() => {
+      if (!isCurrent()) {
+        return;
+      }
+      db.update(advancedExifData)
+        .set({
+          ...serialized,
+          status: hasAdvancedValue ? "complete" : "partial",
+          parserVersion: ADVANCED_EXIF_PARSER_VERSION,
+          enrichedAt: Date.now(),
+          errorMessage: null,
+        })
+        .where(eq(advancedExifData.photoId, photo.id))
+        .run();
+    });
   } catch (error) {
     if (!isCurrent()) {
       return;
     }
     const message = error instanceof Error ? error.message : String(error);
-    db.update(advancedExifData)
-      .set({
-        status: "failed",
-        parserVersion: ADVANCED_EXIF_PARSER_VERSION,
-        enrichedAt: Date.now(),
-        errorMessage: message.slice(0, 500),
-      })
-      .where(eq(advancedExifData.photoId, photo.id))
-      .run();
+    commits.push(() => {
+      if (!isCurrent()) {
+        return;
+      }
+      db.update(advancedExifData)
+        .set({
+          status: "failed",
+          parserVersion: ADVANCED_EXIF_PARSER_VERSION,
+          enrichedAt: Date.now(),
+          errorMessage: message.slice(0, 500),
+        })
+        .where(eq(advancedExifData.photoId, photo.id))
+        .run();
+    });
     throw error;
   }
 }
 
-function pendingPhotos() {
+function pendingPhotos(cursor: number) {
   const db = getDatabase();
   return db
     .select({ ...photoWorkVersionColumns, folderId: photos.folderId })
@@ -203,6 +193,7 @@ function pendingPhotos() {
     .where(
       and(
         aiSourceReady,
+        sql`${photos.id} > ${cursor}`,
         or(
           isNull(advancedExifData.photoId),
           lt(advancedExifData.parserVersion, ADVANCED_EXIF_PARSER_VERSION),
@@ -211,60 +202,171 @@ function pendingPhotos() {
         )
       )
     )
+    .orderBy(photos.id)
+    .limit(128)
     .all();
 }
 
-export async function runAdvancedExifEnrichment(): Promise<AdvancedExifProgress> {
+let enrichment: Promise<AdvancedExifProgress> | undefined;
+export function runAdvancedExifEnrichment(): Promise<AdvancedExifProgress> {
+  if (enrichment) {
+    return enrichment;
+  }
+  const expected = generation;
+  const task = enrichPending().finally(() => {
+    if (enrichment === task) {
+      enrichment = undefined;
+    }
+    if (expected === generation && running) {
+      running = false;
+      scheduled = false;
+      broadcast();
+    }
+  });
+  enrichment = task;
+  return task;
+}
+
+async function enrichPending(): Promise<AdvancedExifProgress> {
   if (running) {
     return progress;
   }
   running = true;
   scheduled = false;
   const expectedGeneration = generation;
-  const candidates = pendingPhotos();
+  const db = getDatabase();
+  const current = () =>
+    expectedGeneration === generation && db === getDatabase();
+  const total =
+    db
+      .select({ count: sql<number>`count(*)` })
+      .from(photos)
+      .leftJoin(advancedExifData, eq(advancedExifData.photoId, photos.id))
+      .where(
+        and(
+          aiSourceReady,
+          or(
+            isNull(advancedExifData.photoId),
+            lt(advancedExifData.parserVersion, ADVANCED_EXIF_PARSER_VERSION),
+            eq(advancedExifData.status, "pending"),
+            eq(advancedExifData.status, "processing")
+          )
+        )
+      )
+      .get()?.count ?? 0;
+  const folderIds = new Set<number>();
   progress = {
     failed: 0,
     paused,
     processed: 0,
     running: true,
-    total: candidates.length,
+    total,
   };
   broadcast();
 
-  for (const photo of candidates) {
+  let cursor = 0;
+  let lastBroadcast = performance.now();
+  async function processGroup(group: ReturnType<typeof pendingPhotos>) {
     await waitUntilAvailable(expectedGeneration);
-    if (expectedGeneration !== generation) {
-      return progress;
+    if (!current()) {
+      return;
     }
-    try {
-      await enrichPhoto(photo, expectedGeneration);
-    } catch {
-      progress.failed += 1;
-    }
-    progress.processed += 1;
-    broadcast();
-    await delay(YIELD_MS);
-  }
 
-  running = false;
-  if (expectedGeneration !== generation) {
+    db.transaction(() => {
+      for (const photo of group) {
+        if (
+          !db
+            .select({ id: photos.id })
+            .from(photos)
+            .where(photoWorkVersionMatch(photo))
+            .get()
+        ) {
+          continue;
+        }
+        db.insert(advancedExifData)
+          .values({
+            photoId: photo.id,
+            parserVersion: ADVANCED_EXIF_PARSER_VERSION,
+            status: "processing",
+          })
+          .onConflictDoUpdate({
+            target: advancedExifData.photoId,
+            set: { status: "processing", errorMessage: null },
+          })
+          .run();
+      }
+    });
+    let index = 0;
+    const commits: Array<() => void> = [];
+    while (index < group.length && current()) {
+      await waitUntilAvailable(expectedGeneration);
+      if (!current()) {
+        return;
+      }
+      const batch = group.slice(index, index + (isEmbedding ? 1 : 2));
+      index += batch.length;
+      await Promise.all(
+        batch.map(async (photo) => {
+          try {
+            await enrichPhoto(photo, expectedGeneration, commits);
+          } catch {
+            if (current()) {
+              progress.failed++;
+            }
+          }
+          if (current()) {
+            progress.processed++;
+            if (photo.folderId !== null) {
+              folderIds.add(photo.folderId);
+            }
+          }
+        })
+      );
+      if (current() && performance.now() - lastBroadcast >= 250) {
+        lastBroadcast = performance.now();
+        broadcast();
+      }
+    }
+    if (!current()) {
+      return;
+    }
+    db.transaction(() => {
+      for (const commit of commits) {
+        commit();
+      }
+    });
+  }
+  while (current()) {
+    const page = pendingPhotos(cursor);
+    if (!page.length) {
+      break;
+    }
+    cursor = page.at(-1)?.id ?? cursor;
+    for (let start = 0; start < page.length; start += 16) {
+      await processGroup(page.slice(start, start + 16));
+      if (!current()) {
+        return progress;
+      }
+      await delay(0);
+    }
+  }
+  if (!current()) {
     return progress;
   }
-  // Sequence detection is deliberately deferred until enrichment has yielded all
-  // EXIF signals, so it never competes with import or exiftool work.
   try {
-    const { detectPhotoSequences } = await import("@/services/photo-sequences");
-    const folderIds = new Set(
-      candidates
-        .map((photo) => photo.folderId)
-        .filter((folderId): folderId is number => folderId != null)
-    );
-    for (const folderId of folderIds) {
-      detectPhotoSequences(folderId);
+    if (folderIds.size) {
+      const { detectAffectedSequences } = await import("./photo-sequences");
+      await detectAffectedSequences([...folderIds], current, () =>
+        waitUntilAvailable(expectedGeneration)
+      );
     }
   } catch {
     // Sequence detection is an enhancement; an EXIF pass must still succeed.
   }
+  if (!current()) {
+    return progress;
+  }
+  running = false;
   broadcast();
   if (rescanRequested) {
     rescanRequested = false;
@@ -283,15 +385,13 @@ export function scheduleAdvancedExifEnrichment(delayMs = 1000): void {
   scheduled = true;
   scheduleTimer = setTimeout(() => {
     scheduleTimer = undefined;
-    runAdvancedExifEnrichment().catch(() => {
-      running = false;
-      scheduled = false;
-      broadcast();
-    });
+    runAdvancedExifEnrichment().catch(() =>
+      console.warn("[Library] Metadata enrichment interrupted")
+    );
   }, delayMs);
 }
 
-registerGalleryCleanup(() => {
+function invalidateEnrichment() {
   generation++;
   clearTimeout(scheduleTimer);
   scheduleTimer = undefined;
@@ -299,7 +399,15 @@ registerGalleryCleanup(() => {
   scheduled = false;
   rescanRequested = false;
   paused = false;
-});
+  enrichment = undefined;
+}
+registerGalleryCleanup(invalidateEnrichment);
+
+export async function stopAdvancedExifEnrichment() {
+  const task = enrichment;
+  invalidateEnrichment();
+  await task?.catch(() => undefined);
+}
 
 export function pauseAdvancedExifEnrichment(): AdvancedExifProgress {
   paused = true;

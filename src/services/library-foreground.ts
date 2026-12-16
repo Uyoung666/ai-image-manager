@@ -11,6 +11,10 @@ export function noteLibraryForegroundActivity(): void {
   busyUntil = performance.now() + FOREGROUND_LEASE_MS;
 }
 
+export function libraryIdleFor(ms: number): boolean {
+  return performance.now() - busyUntil >= ms;
+}
+
 export function isLibraryForegroundBusy(): boolean {
   return performance.now() < busyUntil;
 }

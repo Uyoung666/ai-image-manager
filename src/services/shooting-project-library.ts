@@ -10,6 +10,7 @@ import {
 } from "@/db/schema";
 import type { ShootingProjectLibraryRequest } from "@/types/shooting-project";
 import { registerGalleryCleanup } from "@/utils/gallery-lifecycle";
+import { idBatches } from "./library-batches";
 import {
   getLightweightFingerprint,
   hashProjectFile,
@@ -60,18 +61,23 @@ async function resolveLibraryFiles(
   if (request.source === "output") {
     return resolveOutputLibraryFiles(request);
   }
-  const rows = getDatabase()
-    .select()
-    .from(shootingProjectPhotos)
-    .where(
-      and(
-        eq(shootingProjectPhotos.projectId, request.projectId),
-        request.photoIds
-          ? inArray(shootingProjectPhotos.id, request.photoIds)
-          : eq(shootingProjectPhotos.status, "kept")
+  const groups = request.photoIds
+    ? idBatches([...new Set(request.photoIds)])
+    : [undefined];
+  const rows = groups.flatMap((group) =>
+    getDatabase()
+      .select()
+      .from(shootingProjectPhotos)
+      .where(
+        and(
+          eq(shootingProjectPhotos.projectId, request.projectId),
+          group
+            ? inArray(shootingProjectPhotos.id, group)
+            : eq(shootingProjectPhotos.status, "kept")
+        )
       )
-    )
-    .all();
+      .all()
+  );
   const files: LibraryFile[] = [];
   let unavailable = request.photoIds
     ? new Set(request.photoIds).size - rows.length
@@ -187,6 +193,9 @@ export async function addShootingProjectToLibrary(
   if (receipt.files.length === 0) {
     throw new ShootingProjectLibraryError("LIBRARY_EMPTY");
   }
+  const confirmed = new Map(
+    receipt.files.map((file) => [file.photoId, file.path])
+  );
   const current = await resolveLibraryFiles({
     ...receipt.request,
     photoIds: receipt.files.map((file) => file.photoId),
@@ -197,13 +206,7 @@ export async function addShootingProjectToLibrary(
     projectGeneration !== (projectGenerations.get(input.projectId) ?? 0) ||
     current.unavailable ||
     current.files.length !== receipt.files.length ||
-    current.files.some(
-      (file) =>
-        !receipt.files.some(
-          (previous) =>
-            previous.photoId === file.photoId && previous.path === file.path
-        )
-    )
+    current.files.some((file) => confirmed.get(file.photoId) !== file.path)
   ) {
     throw new ShootingProjectLibraryError("LIBRARY_SCOPE_CHANGED");
   }

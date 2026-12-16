@@ -62,6 +62,22 @@ beforeEach(() => {
 });
 
 describe("AiProgressBar", () => {
+  it("uses persisted counts and never waits for status during active inference", async () => {
+    vi.mocked(ipc.client.photos.getAiProgress).mockResolvedValue({
+      ...idle,
+      phase: "embedding",
+      isActive: true,
+      controlState: "running",
+      inferred: 8,
+      processed: 8,
+      persisted: 2,
+      pendingPersistence: 6,
+    });
+    render(<AiProgressBar />);
+    expect(await screen.findByText("25%")).toBeInTheDocument();
+    expect(screen.getByText("aiPersistenceProgress")).toBeInTheDocument();
+    expect(ipc.client.photos.getAiStatus).not.toHaveBeenCalled();
+  });
   it.each([
     "error",
     "complete",
@@ -117,6 +133,24 @@ describe("AiProgressBar", () => {
     expect(screen.queryByText("aiIndexRebuildRequired")).toBeNull();
   });
 
+  it("allows controls while the full readiness query is still pending", async () => {
+    vi.mocked(ipc.client.photos.getAiStatus).mockReturnValue(
+      new Promise(() => undefined)
+    );
+    render(<AiProgressBar />);
+    const start = await screen.findByRole("button", { name: "aiStartIndex" });
+    vi.mocked(ipc.client.photos.getAiProgress).mockResolvedValue({
+      ...idle,
+      isActive: true,
+      controlState: "running",
+      phase: "embedding",
+      total: 8,
+    });
+    fireEvent.click(start);
+    expect(
+      await screen.findByRole("button", { name: "aiPause" })
+    ).toBeEnabled();
+  });
   it("explains an ordinary start refusal without resetting vectors", async () => {
     vi.mocked(ipc.client.photos.startAiIndexing).mockResolvedValue({
       busy: true,

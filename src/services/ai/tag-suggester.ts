@@ -15,10 +15,12 @@ import {
 import { embedImageInWorker } from "./search";
 import {
   _localModelPath,
+  activeEmbeddingRunId,
   beginAutoTagging,
   embeddingModel,
   finishAutoTagging,
   finishAutoTaggingPhoto,
+  getAiControlState,
   setLocalModelPath,
 } from "./state";
 import { getPhotoVectors, initVectorDB } from "./vector-db";
@@ -803,27 +805,12 @@ async function runBatchSuggestTags(
   mode: BatchTagMode = "append"
 ): Promise<{ tagged: number; skipped: number }> {
   const db = getDatabase();
+  const runId = activeEmbeddingRunId;
+  const current = () =>
+    db === getDatabase() &&
+    (!runId ||
+      (runId === activeEmbeddingRunId && getAiControlState() === "running"));
   const revisions = new Map<number, { revision: number; generation: number }>();
-  for (let index = 0; index < photoIds.length; index += 500) {
-    for (const row of db
-      .select({
-        id: photos.id,
-        revision: photos.contentRevision,
-        generation: photos.analysisGeneration,
-      })
-      .from(photos)
-      .where(
-        and(
-          inArray(photos.id, photoIds.slice(index, index + 500)),
-          isNull(photos.deletedAt),
-          eq(photos.embeddingRevision, photos.contentRevision)
-        )
-      )
-      .all()) {
-      revisions.set(row.id, row);
-    }
-  }
-
   try {
     await loadModel();
   } catch (err: unknown) {
@@ -850,6 +837,9 @@ async function runBatchSuggestTags(
     throw new Error("Could not generate candidate tag embeddings");
   }
 
+  if (!current()) {
+    return { tagged: 0, skipped: photoIds.length };
+  }
   const categoryParentIds: Record<string, number> = {};
   const parentColor = "#7c7fe0";
   for (const [cat, zhName] of Object.entries(CATEGORY_PARENTS)) {
@@ -874,7 +864,7 @@ async function runBatchSuggestTags(
   }
 
   await initVectorDB();
-  const vectors = await getPhotoVectors(toProcess);
+  let vectors = new Map<number, number[]>();
 
   let tagged = 0;
   let skipped = 0;
@@ -893,6 +883,38 @@ async function runBatchSuggestTags(
 
   try {
     for (const [index, photoId] of toProcess.entries()) {
+      if (index % 16 === 0) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      if (!current()) {
+        break;
+      }
+      if (index % 256 === 0) {
+        const page = toProcess.slice(index, index + 256);
+        revisions.clear();
+        for (const row of db
+          .select({
+            id: photos.id,
+            revision: photos.contentRevision,
+            generation: photos.analysisGeneration,
+          })
+          .from(photos)
+          .where(
+            and(
+              inArray(photos.id, page),
+              isNull(photos.deletedAt),
+              eq(photos.embeddingRevision, photos.contentRevision)
+            )
+          )
+          .all()) {
+          revisions.set(row.id, row);
+        }
+
+        vectors = await getPhotoVectors(page, true);
+        if (!current()) {
+          break;
+        }
+      }
       try {
         const imageVec = vectors.get(photoId);
         if (!(imageVec && isValidEmbeddingVector(imageVec, activeModel))) {

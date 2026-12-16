@@ -1,4 +1,5 @@
 /** @vitest-environment node */
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -50,3 +51,56 @@ it("registers real native watches off the main thread and releases them before c
     expect(runtime.cleanup().status).toBe("deleted");
   }
 }, 15_000);
+
+it.runIf(process.platform === "win32")(
+  "keeps one recursive root independent of file count across restarts",
+  async () => {
+    const runtime = new TestRuntime("watcher-handles");
+    const handles = () =>
+      Number(
+        execFileSync(
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-Command",
+            `(Get-Process -Id ${process.pid}).HandleCount`,
+          ],
+          { encoding: "utf8", windowsHide: true, timeout: 3000 }
+        ).trim()
+      );
+    async function measure() {
+      const watcher = createBackgroundWatcher(runtime.root, {
+        ignored: [RUNTIME_MARKER],
+        ignoreInitial: true,
+        ignorePermissionErrors: true,
+        awaitWriteFinish: { stabilityThreshold: 80, pollInterval: 20 },
+      });
+      try {
+        await new Promise<void>((resolve, reject) =>
+          watcher.on("ready", resolve).on("error", reject)
+        );
+        return handles();
+      } finally {
+        await watcher.close();
+      }
+    }
+    try {
+      await measure();
+      const baseline = handles();
+      const small = await measure();
+      for (let i = 0; i < 128; i++) {
+        const dir = path.join(runtime.root, String(i % 8));
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, `${i}.jpg`), "fixture");
+      }
+      const large = await measure();
+      const closed = handles();
+      console.info("Watcher handles", { baseline, small, large, closed });
+      expect(large - small).toBeLessThan(12);
+      expect(closed - baseline).toBeLessThan(8);
+    } finally {
+      expect(runtime.cleanup().status).toBe("deleted");
+    }
+  },
+  30_000
+);

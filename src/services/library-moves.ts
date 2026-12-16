@@ -19,6 +19,7 @@ import { invalidateFoldersCache } from "@/utils/folder-paths";
 import { importPathKey } from "@/utils/import-path";
 import { selectLibraryRoots } from "@/utils/library-roots";
 import { createLogger } from "@/utils/logger";
+import { isEmbedding } from "./ai/state";
 import { computeFullFileHash, FULL_FILE_HASH_VERSION } from "./file-hash";
 import {
   type LibraryMoveCandidate,
@@ -692,7 +693,7 @@ export function startLibraryHashBackfill(isBusy: () => boolean): void {
         )
       )
       .orderBy(photos.id)
-      .limit(8)
+      .limit(isEmbedding ? 2 : 8)
       .all();
     if (batch.length === 0) {
       cursor = 0;
@@ -717,7 +718,7 @@ export function startLibraryHashBackfill(isBusy: () => boolean): void {
         if (requested) {
           cursor = 0;
         }
-        schedule(100);
+        schedule(isEmbedding ? 500 : 100);
       });
   };
   wakeBackfill = () => {

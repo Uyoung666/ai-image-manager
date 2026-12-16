@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  detectInWorker,
   detectSequenceCandidates,
   readCaptureMetadata,
   type SequenceDetectionCandidate,
@@ -241,4 +242,14 @@ describe("high-confidence photo sequence detection", () => {
       6, 6, 6,
     ]);
   });
+});
+
+it("uses the same burst and interval rules in the background worker", async () => {
+  const rows = Array.from({ length: 1024 }, (_, id) =>
+    candidate(id, id * 3000, {
+      folderId: Math.floor(id / 32),
+      phash: id % 2 ? "0000000000000001" : "0000000000000000",
+    })
+  );
+  expect(await detectInWorker(rows)).toEqual(detectSequenceCandidates(rows));
 });

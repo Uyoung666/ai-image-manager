@@ -1,45 +1,48 @@
 // Popcount for 32-bit unsigned integers (SWAR algorithm)
-const NIBBLE_BITS = [
-  "0000",
-  "0001",
-  "0010",
-  "0011",
-  "0100",
-  "0101",
-  "0110",
-  "0111",
-  "1000",
-  "1001",
-  "1010",
-  "1011",
-  "1100",
-  "1101",
-  "1110",
-  "1111",
-];
-const NIBBLE_DISTANCE = NIBBLE_BITS.map((left) =>
-  NIBBLE_BITS.map((right) =>
-    [...left].reduce(
-      (distance, bit, index) => distance + (bit === right[index] ? 0 : 1),
-      0
+export function createHammingDistance() {
+  const NIBBLE_BITS = [
+    "0000",
+    "0001",
+    "0010",
+    "0011",
+    "0100",
+    "0101",
+    "0110",
+    "0111",
+    "1000",
+    "1001",
+    "1010",
+    "1011",
+    "1100",
+    "1101",
+    "1110",
+    "1111",
+  ];
+  const NIBBLE_DISTANCE = NIBBLE_BITS.map((left) =>
+    NIBBLE_BITS.map((right) =>
+      [...left].reduce(
+        (distance, bit, index) => distance + (bit === right[index] ? 0 : 1),
+        0
+      )
     )
-  )
-);
+  );
 
-export function hammingDistance(a: string, b: string): number {
-  if (a.length !== b.length) {
-    return 64;
-  }
-  // Split 64-bit phash into two 32-bit halves and use native XOR + popcount.
-  // This avoids BigInt overhead (~3us/call → ~0.05us/call, ~60x faster).
-  let distance = 0;
-  for (let index = 0; index < 16; index++) {
-    const left = Number.parseInt(a[index], 16);
-    const right = Number.parseInt(b[index], 16);
-    distance += NIBBLE_DISTANCE[left]?.[right] ?? 0;
-  }
-  return distance;
+  return function hammingDistance(a: string, b: string): number {
+    if (a.length !== b.length) {
+      return 64;
+    }
+    // Split 64-bit phash into two 32-bit halves and use native XOR + popcount.
+    // This avoids BigInt overhead (~3us/call → ~0.05us/call, ~60x faster).
+    let distance = 0;
+    for (let index = 0; index < 16; index++) {
+      const left = Number.parseInt(a[index], 16);
+      const right = Number.parseInt(b[index], 16);
+      distance += NIBBLE_DISTANCE[left]?.[right] ?? 0;
+    }
+    return distance;
+  };
 }
+export const hammingDistance = createHammingDistance();
 
 interface BKNode {
   children: Map<number, BKNode>;

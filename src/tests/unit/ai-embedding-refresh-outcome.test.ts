@@ -7,14 +7,17 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { app } from "electron";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { photos } from "@/db/schema";
+import { appSettings, photos } from "@/db/schema";
 import {
   embedAllPhotos,
   ignoreActiveEmbeddingFailure,
 } from "@/services/ai/embedder";
 import { resetEmbeddingRefreshRetry } from "@/services/ai/embedding-refresh-retries";
 import {
+  addPendingAutoTagPhotoIds,
   currentProgress,
+  drainPendingAutoTagPhotoIds,
+  setActiveEmbeddingRuntime,
   setAiControlState,
   setLocalModelPath,
   setPhotoTable,
@@ -39,6 +42,7 @@ const fixture = vi.hoisted(() => ({
     countRows: vi.fn().mockResolvedValue(0),
     delete: vi.fn().mockResolvedValue(undefined),
     mergeInsert: vi.fn(),
+    query: vi.fn(),
   },
 }));
 
@@ -110,6 +114,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  drainPendingAutoTagPhotoIds();
   setPhotoTable(null);
   setLocalModelPath(null);
   sqlite.close();
@@ -348,5 +353,99 @@ it("clears a previous failure when the current content vector is committed", asy
     ...resetEmbeddingRefreshRetry,
     embeddingRevision: 5,
     isAiProcessed: true,
+  });
+});
+
+it("preserves completed photos after a transient Lance read error", async () => {
+  db.update(photos).set({ isAiProcessed: true }).run();
+  fixture.table.countRows.mockRejectedValueOnce(new Error("EBUSY"));
+  await expect(embedAllPhotos()).rejects.toThrow("EBUSY");
+  expect(
+    db
+      .select()
+      .from(photos)
+      .all()
+      .every((p) => p.isAiProcessed)
+  ).toBe(true);
+  expect(fixture.embed).not.toHaveBeenCalled();
+});
+
+it("recovers only the interrupted rows whose files and analysis generations still match", async () => {
+  setActiveEmbeddingRuntime({
+    adapterId: "test",
+    calibrationStatus: "official",
+    dimensions: 2,
+    displayName: "test",
+    fingerprint: "test",
+    modelId: "test",
+    revision: "1",
+    thresholdProfileId: "test",
+    vectorCompatibility: "matching",
+  });
+  const rows = [1, 2, 3, 4].map((id) => ({ id, vector: [1, 0] }));
+  const stored: Array<{
+    photo_id: number;
+    created_at: number;
+    content_revision: number;
+  }> = [];
+  fixture.table.add.mockImplementationOnce((batch) => {
+    stored.push(...batch);
+    return Promise.resolve();
+  });
+  sqlite.exec(
+    "CREATE TRIGGER fail_commit BEFORE UPDATE OF is_ai_processed ON photos WHEN NEW.is_ai_processed=1 BEGIN SELECT RAISE(ABORT,'commit failure'); END"
+  );
+  reportBatch(rows);
+  await expect(embedAllPhotos()).rejects.toThrow("commit failure");
+  expect(
+    db
+      .select()
+      .from(appSettings)
+      .where(eq(appSettings.key, "ai.pendingEmbeddingWrite"))
+      .get()
+  ).toBeDefined();
+  expect(photo(1)?.embeddingRevision).toBe(-1);
+  sqlite.exec(
+    "DROP TRIGGER fail_commit; UPDATE photos SET analysis_generation=1 WHERE id=2"
+  );
+  await fs.appendFile(path.join(runtime.root, "3.jpg"), "changed");
+  stored.pop();
+  const query = {
+    where: () => query,
+    select: () => query,
+    toArray: async () => stored,
+  };
+  fixture.table.query.mockReturnValue(query);
+  fixture.table.countRows.mockResolvedValueOnce(3);
+  fixture.embed.mockImplementationOnce((inputs) => {
+    expect(inputs.map((item) => item.id)).toEqual([2, 3, 4]);
+    expect(photo(1)?.isAiProcessed).toBe(true);
+    return Promise.resolve([]);
+  });
+  await embedAllPhotos();
+  expect(fixture.embed).toHaveBeenCalledTimes(2);
+  expect(
+    db
+      .select()
+      .from(appSettings)
+      .where(eq(appSettings.key, "ai.pendingEmbeddingWrite"))
+      .get()
+  ).toBeUndefined();
+  expect(photo(2)?.isAiProcessed).toBe(false);
+  expect(photo(3)?.isAiProcessed).toBe(false);
+  expect(photo(4)?.isAiProcessed).toBe(false);
+});
+
+it("finishes pending tags without starting inference after the last commit", async () => {
+  db.update(photos).set({ isAiProcessed: true }).run();
+  fixture.table.countRows.mockResolvedValueOnce(4);
+  addPendingAutoTagPhotoIds([1, 3]);
+  await embedAllPhotos();
+  expect(initWorkerPool).not.toHaveBeenCalled();
+  expect(batchSuggestTags).toHaveBeenCalledWith([1, 3], expect.any(Function));
+  expect(currentProgress).toMatchObject({
+    phase: "complete",
+    processed: 4,
+    persisted: 4,
   });
 });

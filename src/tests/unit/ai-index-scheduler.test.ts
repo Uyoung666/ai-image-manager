@@ -17,11 +17,29 @@ const fixture = vi.hoisted(() => ({
   send: vi.fn(),
 }));
 vi.mock("@/db", () => {
-  const createDatabase = () => ({
-    select: () => ({
-      from: () => ({ where: () => ({ all: () => fixture.rows }) }),
-    }),
-  });
+  const createDatabase = () => {
+    let offset = 0;
+    return {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            orderBy: () => ({
+              limit: (size: number) => ({
+                all: () => {
+                  const rows = fixture.rows.slice(offset, offset + size);
+                  offset = rows.length < size ? 0 : offset + size;
+                  return rows;
+                },
+              }),
+            }),
+            limit: () => ({
+              offset: (skip: number) => ({ get: () => fixture.rows[skip] }),
+            }),
+          }),
+        }),
+      }),
+    };
+  };
   const databases = [createDatabase(), createDatabase()];
   return { getDatabase: () => databases[fixture.database] };
 });

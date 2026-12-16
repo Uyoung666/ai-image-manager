@@ -1798,6 +1798,7 @@
   "aiPaused": "Paused",
   "aiComplete": "Complete!",
   "aiRepairingIndex": "Rebuilding index...",
+  "aiPersistenceProgress": "Inferred {{inferred}} · Waiting to save {{pending}}",
   "aiIndexingProgress": "Indexing {{processed}}/{{total}}",
   "aiResume": "Resume",
   "aiPause": "Pause",

@@ -1,3 +1,8 @@
+import {
+  drainVectorRemovals,
+  queueVectorRemoval,
+} from "@/services/ai/removal-journal";
+import { cleanThumbnails, idBatches } from "@/services/library-batches";
 import { supportsMediaCapability } from "@/utils/media-capabilities";
 
 const HEIF_EXTENSION_RE = /\.hei[cf]$/i;
@@ -56,6 +61,7 @@ import {
   requestLibraryHashBackfill,
 } from "./library-moves";
 import {
+  getLibraryRootPaths,
   inspectLibraryRoot,
   type LibraryFileObservation,
   libraryPathCondition,
@@ -173,7 +179,7 @@ type WatchChange = (
   photoId: number | null,
   event: "add" | "remove" | "update" | "status"
 ) => void;
-let onWatcherReady: ((folderPath: string) => void) | undefined;
+let onWatcherReady: ((folderPath: string, dirty?: boolean) => void) | undefined;
 const retries = new Map<
   string,
   { timer: ReturnType<typeof setTimeout>; attempt: number }
@@ -181,7 +187,7 @@ const retries = new Map<
 const retryCounts = new Map<string, number>();
 
 export function setWatcherReconciliationCallback(
-  callback?: (folderPath: string) => void
+  callback?: (folderPath: string, dirty?: boolean) => void
 ): void {
   onWatcherReady = callback;
 }
@@ -483,7 +489,9 @@ async function readBasicMeta(filePath: string): Promise<{
         thumbnailInput = preview;
       }
     }
-    input = await resolveHeifInput(input);
+    if (Buffer.isBuffer(input)) {
+      input = await resolveHeifInput(input);
+    }
     if (typeof input === "string") {
       input = await fs.promises.readFile(input);
     }
@@ -521,6 +529,7 @@ async function readBasicMeta(filePath: string): Promise<{
   }
 }
 
+let missingExif = 0;
 async function readExif(
   filePath: string
 ): Promise<Record<string, unknown> | null> {
@@ -532,10 +541,9 @@ async function readExif(
       firstChunkSize: 40_000,
     });
     if (!result || Object.keys(result).length === 0) {
-      log.warn(
-        { filePath, ext: path.extname(filePath).toLowerCase() },
-        "EXIF extraction returned empty result"
-      );
+      if (++missingExif % 500 === 0) {
+        log.info({ missingExif }, "Photos without EXIF");
+      }
       return null;
     }
     return result;
@@ -710,22 +718,32 @@ function primaryColor(dominantColors: string | null) {
   return null;
 }
 
-function queuePrimaryColorVectorUpsert(
-  photoId: number,
-  dominantColors: string | null
-): void {
-  const primary = primaryColor(dominantColors);
-  if (primary) {
-    import("./ai/vector-db")
-      .then(({ upsertColorVector }) =>
-        upsertColorVector(photoId, primary.r, primary.g, primary.b)
-      )
-      .catch(() => {
-        /* best-effort */
-      });
+function singleFileBatch(current: () => boolean) {
+  const db = getDatabase();
+  const colors: Required<ColorVectorEntry>[] = [];
+  const foldersChanged = new Set<number>();
+  const valid = () => current() && db === getDatabase();
+  async function flush() {
+    if (!valid()) {
+      return;
+    }
+    db.transaction(() => {
+      for (const id of foldersChanged) {
+        db.update(folders)
+          .set({
+            photoCount: sql`(SELECT count(*) FROM photos WHERE folder_id = ${id} AND deleted_at IS NULL)`,
+          })
+          .where(eq(folders.id, id))
+          .run();
+      }
+    });
+    foldersChanged.clear();
+    if (colors.length) {
+      await writeImportedColors(colors.splice(0), valid);
+    }
   }
+  return { colors, foldersChanged, flush };
 }
-
 async function writeImportedColors(
   entries: Required<ColorVectorEntry>[],
   current: () => boolean
@@ -994,15 +1012,6 @@ export async function preparePhotoRecord(
       copyright: exif.Copyright as string,
       rawJson: JSON.stringify(exif),
     };
-  } else {
-    log.warn(
-      {
-        filePath,
-        ext: path.extname(filePath).toLowerCase(),
-        hasExif: exif !== null && exif !== undefined,
-      },
-      "No EXIF metadata extracted for photo"
-    );
   }
 
   try {
@@ -1070,6 +1079,7 @@ function assignDeeperPhotoFolder(
 async function indexSingleFile(
   filePath: string,
   folderId: number | null,
+  batch: ReturnType<typeof singleFileBatch>,
   isCurrent = () => !librarySourceIsPaused(filePath)
 ): Promise<number | null> {
   const db = getDatabase();
@@ -1128,11 +1138,15 @@ async function indexSingleFile(
     return indexedDuringPreparation.id;
   }
 
-  // Insert photo record
+  const palette = primaryColor(photoRecord.dominantColors);
   const result = db
     .insert(photos)
-    .values(photoRecord)
-    .returning({ insertedId: photos.id })
+    .values({ ...photoRecord, colorRevision: palette ? -1 : 0 })
+    .returning({
+      insertedId: photos.id,
+      analysisGeneration: photos.analysisGeneration,
+      contentRevision: photos.contentRevision,
+    })
     .get();
 
   if (!result) {
@@ -1158,7 +1172,17 @@ async function indexSingleFile(
     }
   }
 
-  queuePrimaryColorVectorUpsert(photoId, photoRecord.dominantColors);
+  if (palette) {
+    batch.colors.push({
+      ...palette,
+      photoId,
+      analysisGeneration: result.analysisGeneration,
+      contentRevision: result.contentRevision,
+    });
+    if (batch.colors.length >= 50) {
+      await batch.flush();
+    }
+  }
 
   return photoId;
 }
@@ -1172,8 +1196,10 @@ export async function indexExplicitPhotoFiles(
   const db = getDatabase();
   const photoIds: number[] = [];
   let failed = 0;
+  const current = () => !signal?.aborted && db === getDatabase();
+  const batch = singleFileBatch(current);
   for (const candidate of new Set(filePaths)) {
-    if (signal?.aborted) {
+    if (!current()) {
       break;
     }
     const filePath = path.resolve(candidate);
@@ -1188,37 +1214,27 @@ export async function indexExplicitPhotoFiles(
       .get();
     try {
       const folderId = registerExplicitPhotoFolder(filePath, rootPath);
+      if (folderId !== null) {
+        batch.foldersChanged.add(folderId);
+      }
       if (existing) {
         db.update(photos)
           .set({ folderId })
           .where(eq(photos.id, existing.id))
           .run();
-        db.update(folders)
-          .set({
-            photoCount: sql`(select count(*) from photos where folder_id = ${folderId} and deleted_at is null)`,
-          })
-          .where(eq(folders.id, folderId))
-          .run();
         continue;
       }
-      const id = await indexSingleFile(filePath, folderId);
+      const id = await indexSingleFile(filePath, folderId, batch, current);
       if (!id) {
         failed++;
         continue;
       }
       photoIds.push(id);
-      if (folderId !== null) {
-        db.update(folders)
-          .set({
-            photoCount: sql`(select count(*) from photos where folder_id = ${folderId} and deleted_at is null)`,
-          })
-          .where(eq(folders.id, folderId))
-          .run();
-      }
     } catch {
       failed++;
     }
   }
+  await batch.flush();
   return { added: photoIds.length, failed, photoIds };
 }
 
@@ -1579,6 +1595,7 @@ export async function scanFolder(
       return results;
     }
 
+    const roots = getLibraryRootPaths(db);
     // Process one bounded batch at a time so EXIF/raw metadata for very large
     // folders cannot accumulate in memory before the first database write.
     for (
@@ -1615,6 +1632,7 @@ export async function scanFolder(
           }
         }
         const state = await reconcileLibrarySources({
+          roots,
           photoIds: existingRows.map(({ id }) => id),
           isCurrent: current,
           onAvailable: async (photo, observation) => {
@@ -1877,12 +1895,17 @@ export async function scanFolder(
         if (committed.length) {
           requestLibraryHashBackfill();
         }
+        let invalidated = false;
         for (const { row, index } of committed) {
           const record = batch[index];
           if (record.photoRecord.mediaType === "video") {
             scheduleVideoPreviews();
             continue;
           }
+          if (invalidated) {
+            continue;
+          }
+          invalidated = true;
           checkNewPhotoDuplicates(
             row.photoId,
             record.phash,
@@ -2078,28 +2101,25 @@ export async function scanFolder(
   } catch (error) {
     scanToken.cancelled = true;
     await colorWrite;
-    const inserted =
-      newPhotoIds.length > 0
-        ? db
-            .select({ id: photos.id, path: photos.path })
-            .from(photos)
-            .where(inArray(photos.id, newPhotoIds))
-            .all()
-        : [];
-    if (newPhotoIds.length > 0) {
+    if (newPhotoIds.length) {
+      const paths: string[] = [];
       db.transaction(() => {
-        db.delete(exifData).where(inArray(exifData.photoId, newPhotoIds)).run();
-        db.delete(photos).where(inArray(photos.id, newPhotoIds)).run();
+        queueVectorRemoval(db, newPhotoIds);
+        for (const chunk of idBatches(newPhotoIds)) {
+          const rows = db
+            .select({ path: photos.path })
+            .from(photos)
+            .where(inArray(photos.id, chunk))
+            .all();
+          paths.push(...rows.map((row) => row.path));
+          db.delete(exifData).where(inArray(exifData.photoId, chunk)).run();
+          db.delete(photos).where(inArray(photos.id, chunk)).run();
+        }
       });
-      for (const record of inserted) {
-        deletePhotoThumbnails(record.path);
-      }
-      await Promise.all([
-        deletePhotoVectors(newPhotoIds),
-        deleteColorVectors(newPhotoIds),
-      ]).catch(() => {
-        /* best-effort rollback */
-      });
+      await Promise.allSettled([
+        cleanThumbnails(paths, deletePhotoThumbnails),
+        drainVectorRemovals(db, deletePhotoVectors, deleteColorVectors),
+      ]);
     }
     for (const folderId of createdFolderIds.reverse()) {
       const remaining = db
@@ -2184,7 +2204,8 @@ function resolveWatchedFileFolder(filePath: string): number | null {
 async function applyWatcherAdd(
   context: WatcherContext,
   filePath: string,
-  plan: LibraryMovePlan
+  plan: LibraryMovePlan,
+  batch: ReturnType<typeof singleFileBatch>
 ): Promise<void> {
   const current = () =>
     isCurrentWatcher(context) && !librarySourceIsPaused(filePath);
@@ -2199,7 +2220,7 @@ async function applyWatcherAdd(
     .get();
   if (existing) {
     acceptLibraryPathSpelling(db, existing, filePath);
-    await checkWatchedSource(context, filePath, false);
+    await checkWatchedSource(context, filePath, process.platform === "win32");
     return;
   }
   if (isVideoFile(filePath) && !videoImportEnabled()) {
@@ -2218,13 +2239,13 @@ async function applyWatcherAdd(
   const move = plan.moves.get(key);
   const photoId = move
     ? await commitLibraryMove(db, move, filePath, folderId, current)
-    : await indexSingleFile(filePath, folderId, current);
+    : await indexSingleFile(filePath, folderId, batch, current);
   if (!(current() && photoId)) {
     return;
   }
+  batch.foldersChanged.add(folderId);
   db.update(folders)
     .set({
-      photoCount: sql`(SELECT count(*) FROM photos WHERE folder_id = ${folderId} AND deleted_at IS NULL)`,
       lastWatcherEventAt: Date.now(),
     })
     .where(eq(folders.id, folderId))
@@ -2234,6 +2255,10 @@ async function applyWatcherAdd(
 }
 
 function queueWatcherAdd(context: WatcherContext, filePath: string): void {
+  if (pendingWatcherAdds.size >= 2048 || watcherQueue.size >= 32) {
+    onWatcherReady?.(context.folderPath, true);
+    return;
+  }
   pendingWatcherAdds.set(importPathKey(filePath), { context, filePath });
   watcherAddTimer ??= setTimeout(() => {
     watcherAddTimer = undefined;
@@ -2281,10 +2306,16 @@ function queueWatcherAdd(context: WatcherContext, filePath: string): void {
         if (plan.candidatesChanged) {
           active[0].context.onChange?.(null, "status");
         }
-        for (const item of active) {
-          if (!directories?.blocked.has(importPathKey(item.filePath))) {
-            await applyWatcherAdd(item.context, item.filePath, plan);
+        const allowed = active.filter(
+          (item) => !directories?.blocked.has(importPathKey(item.filePath))
+        );
+        const group = singleFileBatch(current);
+        try {
+          for (const item of allowed) {
+            await applyWatcherAdd(item.context, item.filePath, plan, group);
           }
+        } finally {
+          await group.flush();
         }
       })
       .catch((err: unknown) => {
@@ -2341,6 +2372,10 @@ function queueWatcherSourceCheck(
   filePath: string,
   force = false
 ): void {
+  if (watcherQueue.size >= 2048) {
+    onWatcherReady?.(context.folderPath, true);
+    return;
+  }
   watcherQueue
     .add(() => checkWatchedSource(context, filePath, force))
     .catch((err: unknown) => {
@@ -2396,7 +2431,7 @@ function installWatcher(folderPath: string, onChange: WatchChange): void {
   const watcher = context.watcher;
   watcher.on("addDir", () => {
     if (isCurrentWatcher(context)) {
-      onWatcherReady?.(folderPath);
+      onWatcherReady?.(folderPath, true);
     }
   });
   watcher.on("ready", () => {
@@ -2432,12 +2467,12 @@ function installWatcher(folderPath: string, onChange: WatchChange): void {
       queueWatcherSourceCheck(context, filePath);
     }
   });
-  watcher.on("unlinkDir", () => {
+  watcher.on("unlinkDir", (removed) => {
     if (isCurrentWatcher(context)) {
       watcherQueue
         .add(async () => {
           const status = await reconcileLibrarySources({
-            folderPath,
+            folderPath: removed || folderPath,
             isCurrent: () => isCurrentWatcher(context),
           });
           if (status.changed && isCurrentWatcher(context)) {
@@ -2451,7 +2486,7 @@ function installWatcher(folderPath: string, onChange: WatchChange): void {
             "Watcher: Error checking removed directory"
           );
         });
-      onWatcherReady?.(folderPath);
+      onWatcherReady?.(folderPath, true);
     }
   });
 }

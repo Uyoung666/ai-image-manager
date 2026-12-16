@@ -2219,6 +2219,8 @@ i18n.use(initReactI18next).init({
         aiPaused: "已暂停",
         aiComplete: "完成!",
         aiRepairingIndex: "正在重建索引...",
+        aiPersistenceProgress:
+          "已推理 {{inferred}} 张，等待保存 {{pending}} 张",
         aiIndexingProgress: "正在索引 {{processed}}/{{total}}",
         aiResume: "继续",
         aiPause: "暂停",

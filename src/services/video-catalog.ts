@@ -9,11 +9,13 @@ import { folders, photos } from "@/db/schema";
 import { VIDEO_IMPORT_SETTING, VIDEO_MIME_TYPES } from "@/types/media";
 import { registerGalleryCleanup } from "@/utils/gallery-lifecycle";
 import { createLogger } from "@/utils/logger";
+import { isEmbedding } from "./ai/state";
 import {
   getHttpServerAuthToken,
   getHttpServerPort,
   resolveLibraryVideo,
 } from "./http-server";
+import { isLibraryForegroundBusy } from "./library-foreground";
 import { getSetting } from "./settings-manager";
 import {
   readVideoCover,
@@ -527,7 +529,7 @@ export function scheduleVideoPreviews(delay = 500): void {
       if (expectedGeneration !== generation) {
         return;
       }
-      if (isIndexing() || !getHttpServerPort()) {
+      if (isLibraryForegroundBusy() || isIndexing() || !getHttpServerPort()) {
         continueWork = true;
         return;
       }
@@ -559,7 +561,7 @@ export function scheduleVideoPreviews(delay = 500): void {
         (continueWork && expectedGeneration === generation)
       ) {
         rerunRequested = false;
-        scheduleVideoPreviews();
+        scheduleVideoPreviews(isEmbedding ? 1500 : 500);
       }
     }
   }, delay);

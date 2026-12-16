@@ -18,8 +18,10 @@ import { getDatabase } from "@/db";
 import { appSettings, photos } from "@/db/schema";
 import { invalidateVectorSearch } from "@/services/search-revision";
 import { getDataPath } from "@/utils/data-path";
+import { libraryIdleFor } from "../library-foreground";
 import { MIN_VECTORS_FOR_INDEX } from "./constants";
 import { resetEmbeddingRefreshRetry } from "./embedding-refresh-retries";
+import { sampleIndexMetrics } from "./index-metrics";
 import { getActiveEmbeddingAdapter } from "./model-adapter";
 import {
   getActiveEmbeddingModel,
@@ -36,10 +38,13 @@ import {
   writeStoredVectorFingerprint,
 } from "./model-fingerprint";
 import { currentLanceRows, lancePhotoRevisionFilter } from "./photo-version";
+import { drainVectorRemovals } from "./removal-journal";
 import {
   _localModelPath,
   colorTable,
   getActiveEmbeddingRuntime,
+  isAiIndexResetting,
+  isEmbedding,
   isVectorDBReady,
   photoTable,
   setActiveEmbeddingRuntime,
@@ -49,19 +54,14 @@ import {
   setVectorBuildState,
   setVectorCompatibility,
   setVectordb,
-  setWasAutoRepaired,
   vectordb,
 } from "./state";
 import { getActiveThresholdProfile } from "./threshold-profile";
+import { maintainTable, noteVectorChanges } from "./vector-maintenance";
 import {
   getUnreconciledVectorIds,
   planVectorReconciliation,
 } from "./vector-reconciliation";
-
-type MaintenanceTable = LanceTable & {
-  cleanupOldVersions?: () => Promise<void>;
-  compactFiles?: () => Promise<void>;
-};
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -127,60 +127,73 @@ function isNumberIterable(value: unknown): value is Iterable<number> {
 
 // ── 向量数据库定期维护 ──────────────────────────────────────────────
 // 数据追加后 LanceDB 产生碎片和旧版本文件，定期压缩清理释放磁盘空间。
-// 首次延迟 30s 避开启动 I/O 高峰，后续每 24h 静默执行一次。
-
-let maintenanceTimer: ReturnType<typeof setTimeout> | null = null;
+let maintenanceTimer: ReturnType<typeof setInterval> | null = null;
 let maintenanceRunning = false;
 
-async function runVectorMaintenance(): Promise<void> {
-  if (!photoTable || maintenanceRunning) {
+async function runVectorMaintenance() {
+  if (
+    maintenanceRunning ||
+    !isVectorDBReady ||
+    pendingOperations ||
+    !libraryIdleFor(60_000) ||
+    isEmbedding
+  ) {
     return;
   }
   maintenanceRunning = true;
+  const generation = vectorDbGeneration;
   try {
-    await withVectorDbOperation(async () => {
-      // Phase 1: compact files — merges fragmented data shards
-      try {
-        const maintenanceTable = photoTable as MaintenanceTable;
-        if (maintenanceTable.compactFiles) {
-          await maintenanceTable.compactFiles();
-          console.log("[AI] Maintenance: compactFiles OK");
-        }
-      } catch (err: unknown) {
-        console.warn(
-          "[AI] Maintenance: compactFiles skipped:",
-          getErrorMessage(err)
+    const { isImportQueueBusy } = await import("../import-queue");
+    const { isIndexing } = await import("../indexer");
+    const idle = () =>
+      generation === vectorDbGeneration &&
+      !barriers &&
+      isVectorDBReady &&
+      !isAiIndexResetting &&
+      !isEmbedding &&
+      !isImportQueueBusy() &&
+      !isIndexing() &&
+      libraryIdleFor(60_000);
+    for (const [table, name, dimensions] of [
+      [
+        photoTable,
+        "photo_embeddings",
+        getActiveEmbeddingModel().vectorDimensions,
+      ],
+      [colorTable, "color_embeddings", 3],
+    ] as const) {
+      if (!idle() || pendingOperations) {
+        return;
+      }
+      if (table) {
+        await withVectorDbOperation(
+          () =>
+            maintainTable(
+              table,
+              name,
+              dimensions,
+              path.join(getDataPath(), "vectors"),
+              () => idle() && pendingOperations === 1
+            ),
+          { kind: "maintenance", count: 0 }
         );
       }
-
-      // Phase 2: cleanup old versions — removes stale version history
-      try {
-        const maintenanceTable = photoTable as MaintenanceTable;
-        if (maintenanceTable.cleanupOldVersions) {
-          await maintenanceTable.cleanupOldVersions();
-          console.log("[AI] Maintenance: cleanupOldVersions OK");
-        }
-      } catch (err: unknown) {
-        console.warn(
-          "[AI] Maintenance: cleanupOldVersions skipped:",
-          getErrorMessage(err)
-        );
-      }
-    });
+    }
+  } catch (error) {
+    console.warn("[AI] Maintenance unavailable", getErrorCode(error));
   } finally {
     maintenanceRunning = false;
   }
 }
 
-function scheduleVectorMaintenance(): void {
+function scheduleVectorMaintenance() {
   if (maintenanceTimer) {
     return;
   }
-  maintenanceTimer = setTimeout(() => {
-    runVectorMaintenance();
-    // 首次完成后切换为每日定时（24h）
-    maintenanceTimer = setInterval(runVectorMaintenance, 24 * 60 * 60 * 1000);
-  }, 30_000);
+  maintenanceTimer = vectorOperationContext.exit(() =>
+    setInterval(runVectorMaintenance, 60_000)
+  );
+  maintenanceTimer.unref?.();
 }
 
 function clearVectorMaintenance(): void {
@@ -195,11 +208,24 @@ let vectorDbGeneration = 0;
 let vectorDbOperationTail = Promise.resolve();
 const vectorOperationContext = new AsyncLocalStorage<{ active: boolean }>();
 let pendingOperations = 0;
+let barriers = 0;
+let stalled = false;
+const MAX_PENDING_OPERATIONS = 32;
+
+function lifecycleBarrier<T>(operation: () => Promise<T>): Promise<T> {
+  barriers++;
+  return withVectorDbOperation(operation, {
+    kind: "lifecycle",
+    count: 0,
+  }).finally(() => {
+    barriers--;
+  });
+}
 const SLOW_VECTOR_OPERATION_MS = 10_000;
 
 interface VectorOperationInfo {
   count: number;
-  kind: "color" | "embedding";
+  kind: "color" | "embedding" | "lifecycle" | "maintenance" | "search";
 }
 
 /** Serialize initialization, rebuild/close, embedding and search IO. */
@@ -210,6 +236,13 @@ export function withVectorDbOperation<T>(
   if (vectorOperationContext.getStore()?.active) {
     return Promise.resolve().then(operation);
   }
+  if (
+    info?.kind !== "lifecycle" &&
+    (pendingOperations >= MAX_PENDING_OPERATIONS ||
+      ((barriers || stalled) && info))
+  ) {
+    return Promise.reject(new Error("Vector database busy"));
+  }
   const queuedAt = performance.now();
   const ahead = pendingOperations++;
   let startedAt: number | undefined;
@@ -219,6 +252,7 @@ export function withVectorDbOperation<T>(
       kind: info?.kind ?? "other",
       count: info?.count,
       ahead,
+      generation: vectorDbGeneration,
       // Exactly one operation owns the serialized queue while it's running.
       waiting: pendingOperations - 1,
       queueMs: Math.round((startedAt ?? now) - queuedAt),
@@ -234,14 +268,35 @@ export function withVectorDbOperation<T>(
   slow.unref?.();
   const execute = () => {
     startedAt = performance.now();
+    const blocked = setTimeout(() => {
+      stalled = true;
+      console.warn("[AI] Vector database busy", {
+        ...timing(),
+        phase: "running",
+      });
+    }, 30_000);
+    blocked.unref?.();
     const lease = { active: true };
     return vectorOperationContext.run(lease, async () => {
       try {
-        return await operation();
+        const value = await operation();
+        if (info?.kind === "color" && colorTable) {
+          noteVectorChanges(colorTable, info.count);
+        }
+        if (info?.kind === "embedding" && photoTable) {
+          noteVectorChanges(photoTable, info.count);
+        }
+        return value;
       } finally {
         lease.active = false;
         clearTimeout(slow);
+        clearTimeout(blocked);
+        stalled = false;
         const stats = timing();
+        sampleIndexMetrics({
+          queueMs: stats.queueMs,
+          executionMs: stats.executionMs,
+        });
         pendingOperations--;
         if (info || performance.now() - queuedAt >= SLOW_VECTOR_OPERATION_MS) {
           console.info("[AI] Vector operation timing", stats);
@@ -388,7 +443,24 @@ function initVectorDBInOperation(): Promise<void> {
   }
 
   if (!vectorDbInitPromise) {
-    const promise = initializeVectorDB();
+    const promise = initializeVectorDB().catch(async (error: unknown) => {
+      // A transient validation failure must not leak a half-open connection
+      // into search, or leave a locked table behind for the next attempt.
+      const connection = vectordb;
+      const handles = [photoTable, colorTable, connection];
+      setIsVectorDBReady(false);
+      setPhotoTable(null);
+      setColorTable(null);
+      setVectordb(null);
+      for (const handle of handles) {
+        try {
+          await handle?.close?.();
+        } catch {
+          console.warn("[AI] Failed to close incomplete vector connection");
+        }
+      }
+      throw error;
+    });
     const trackedPromise = promise.finally(() => {
       if (vectorDbInitPromise === trackedPromise) {
         vectorDbInitPromise = null;
@@ -437,21 +509,7 @@ async function initializeVectorDB(): Promise<void> {
   const tableNames = await db.tableNames();
 
   if (tableNames.includes("photo_embeddings")) {
-    let table: LanceTable | null = null;
-    try {
-      table = await db.openTable("photo_embeddings");
-    } catch (err: unknown) {
-      console.error("[AI] LanceDB openTable failed:", getErrorMessage(err));
-      // Table exists but can't be opened — likely corrupted. Drop and recreate.
-      try {
-        await db.dropTable("photo_embeddings");
-      } catch {
-        // best-effort cleanup
-      }
-      setPhotoTable(null);
-      // Fall through to create fresh table below
-    }
-
+    const table = await db.openTable("photo_embeddings");
     if (table) {
       setPhotoTable(table);
 
@@ -486,18 +544,13 @@ async function initializeVectorDB(): Promise<void> {
         try {
           await ensureContentRevisionColumn(table);
         } catch (error) {
-          setPhotoTable(null);
-          setIsVectorDBReady(false);
           throw new Error("Could not upgrade vector content revisions", {
             cause: error,
           });
         }
         console.log("[AI] Opened existing photo_embeddings table (schema OK)");
 
-        // Run deep validation BEFORE checking the crash-safety marker.
-        // If the data is actually healthy (e.g. dev server restart where
-        // closeVectorDB never ran), we should NOT drop it — just write the
-        // marker and proceed. Only rebuild if validation genuinely fails.
+        // Verify readability before recording a successful startup.
         const validation = await validateVectorDB();
 
         if (validation.healthy) {
@@ -532,49 +585,10 @@ async function initializeVectorDB(): Promise<void> {
           return;
         }
 
-        // Validation failed — genuine corruption detected. Auto-rebuild.
-        console.error(
-          `[AI] Vector DB validation failed: ${validation.reason}. Auto-rebuilding...`
-        );
-        diagLog(
-          `initVectorDB: validation failed — ${validation.reason}, auto-rebuilding`
-        );
-
-        if (vectordb) {
-          try {
-            await vectordb.close();
-          } catch {
-            /* best-effort */
-          }
-          setVectordb(null);
-          setPhotoTable(null);
-          setIsVectorDBReady(false);
-        }
-
-        const rebuildResult = await rebuildVectorDB();
-        if (rebuildResult.success) {
-          console.log("[AI] Auto-repair: vector DB rebuilt successfully");
-          const resetCount = resetAllAiProcessedFlags();
-          console.log(
-            `[AI] Auto-repair: ${resetCount} photos marked for re-index`
-          );
-          setWasAutoRepaired(true);
-          return;
-        }
-        console.error(
-          `[AI] Auto-repair failed: ${rebuildResult.error}, proceeding degraded`
-        );
+        // An unreadable store can be temporarily locked or offline.
+        throw new Error(`Vector validation failed: ${validation.reason}`);
       }
-      console.log(
-        `[AI] Schema mismatch — expected FixedSizeList<${vectorDimensions}> for ${model.displayName}. Recreating...`
-      );
-      await db.dropTable("photo_embeddings");
-      setPhotoTable(null);
-      const resetCount = resetAllAiProcessedFlags();
-      console.log(
-        `[AI] Model migration: ${resetCount} photos marked for ${model.displayName} re-index`
-      );
-      setWasAutoRepaired(true);
+      throw new Error("Vector dimensions do not match the active model");
     }
   }
 
@@ -638,9 +652,14 @@ export function buildPhotoIdFilter(ids: number[]): string {
  * - SQLite 中不存在或已软删除的 photo_id：直接删除
  * - 同一有效 photo_id 存在多条向量：删除全部旧向量，并把照片重新排队嵌入
  */
-export async function cleanupOrphanVectors(
-  softDeletedIds: number[]
-): Promise<number> {
+export function cleanupOrphanVectors(ids: number[]): Promise<number> {
+  const generation = vectorDbGeneration;
+  return withVectorDbOperation(() =>
+    generation === vectorDbGeneration ? cleanupOrphans(ids) : 0
+  );
+}
+
+async function cleanupOrphans(softDeletedIds: number[]): Promise<number> {
   if (!(isVectorDBReady && photoTable)) {
     return 0;
   }
@@ -742,6 +761,7 @@ async function deletePhotoVectorsInOperation(
       throw new Error("vector database is not available");
     }
 
+    const start = performance.now();
     const uniqueIds = [...new Set(photoIds)];
     const CHUNK_SIZE = 500;
     for (let index = 0; index < uniqueIds.length; index += CHUNK_SIZE) {
@@ -750,6 +770,7 @@ async function deletePhotoVectorsInOperation(
         buildPhotoIdFilter(uniqueIds.slice(index, index + CHUNK_SIZE))
       );
     }
+    sampleIndexMetrics({ deleteMs: performance.now() - start });
     console.log(
       `[AI] Deleted vectors for ${uniqueIds.length} photos from LanceDB`
     );
@@ -827,11 +848,15 @@ async function ensureVectorIndexInOperation(force: boolean): Promise<boolean> {
 
   try {
     const indices = await photoTable.listIndices();
-    const hasIndex = indices.some(
+    const hasIndex = indices.find(
       (idx) => idx.columns.includes("vector") || idx.name === "vector_idx"
     );
 
     if (hasIndex && !force) {
+      const stats = await photoTable.indexStats?.(hasIndex.name);
+      if (stats) {
+        console.info("[AI] Incremental index", stats);
+      }
       return true;
     }
 
@@ -891,7 +916,7 @@ export async function validateVectorDB(): Promise<{
   } catch (err: unknown) {
     return {
       healthy: false,
-      reason: `countRows failed (data file corruption): ${getErrorMessage(err)}`,
+      reason: `countRows failed: ${getErrorMessage(err)}`,
     };
   }
 
@@ -902,7 +927,7 @@ export async function validateVectorDB(): Promise<{
     } catch (err: unknown) {
       return {
         healthy: false,
-        reason: `query failed (vector data corruption): ${getErrorMessage(err)}`,
+        reason: `query failed: ${getErrorMessage(err)}`,
       };
     }
   }
@@ -913,7 +938,7 @@ export async function validateVectorDB(): Promise<{
   } catch (err: unknown) {
     return {
       healthy: false,
-      reason: `listIndices failed (IVF_PQ index corruption): ${getErrorMessage(err)}`,
+      reason: `listIndices failed: ${getErrorMessage(err)}`,
     };
   }
 
@@ -958,7 +983,7 @@ export function rebuildVectorDB(): Promise<{
   error?: string;
 }> {
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Rebuild keeps filesystem and LanceDB recovery ordering atomic.
-  return withVectorDbOperation(async () => {
+  return lifecycleBarrier(async () => {
     vectorDbGeneration++;
     vectorDbInitPromise = null;
     setIsVectorDBReady(false);
@@ -1074,7 +1099,7 @@ export async function cleanupStaleBackups(): Promise<void> {
 }
 
 export function closeVectorDB(): Promise<void> {
-  return withVectorDbOperation(async () => {
+  return lifecycleBarrier(async () => {
     vectorDbGeneration++;
     vectorDbInitPromise = null;
     clearVectorMaintenance();
@@ -1103,7 +1128,7 @@ export function closeVectorDB(): Promise<void> {
 // ── Crash-safety marker ─────────────────────────────────────────────────
 // Writes a .index_ready marker after clean shutdown / index completion.
 // If the marker is missing on startup, the previous session did not exit
-// cleanly — auto-rebuild to avoid corruption from partial index builds.
+// cleanly. The next startup verifies the table before accepting writes.
 
 function indexReadyPath(): string {
   return path.join(getDataPath(), "vectors", ".index_ready");
@@ -1165,8 +1190,8 @@ async function initColorTable(db: LanceConnection): Promise<void> {
 
     if (tableNames.includes(COLOR_TABLE_NAME)) {
       const table = await db.openTable(COLOR_TABLE_NAME);
-      await ensureContentRevisionColumn(table);
       setColorTable(table);
+      await ensureContentRevisionColumn(table);
       console.log("[AI] Opened existing color_embeddings table");
       return;
     }
@@ -1187,6 +1212,7 @@ async function initColorTable(db: LanceConnection): Promise<void> {
       "[AI] Created color_embeddings table (FixedSizeList<Float32>[3])"
     );
   } catch (err: unknown) {
+    colorTable?.close?.();
     setColorTable(null);
     console.warn("[AI] Color table init skipped:", getErrorMessage(err));
     // 非关键路径：颜色搜索降级为 SQLite UDF
@@ -1364,13 +1390,19 @@ export function deleteColorVectors(photoIds: number[]): Promise<void> {
 async function deleteColorVectorsInOperation(
   photoIds: number[]
 ): Promise<void> {
-  if (!colorTable || photoIds.length === 0) {
+  if (!photoIds.length) {
     return;
   }
+  if (!colorTable) {
+    throw new Error("Color database unavailable");
+  }
   try {
-    await colorTable.delete(`photo_id IN (${photoIds.join(",")})`);
+    for (let i = 0; i < photoIds.length; i += 500) {
+      await colorTable.delete(buildPhotoIdFilter(photoIds.slice(i, i + 500)));
+    }
   } catch (err: unknown) {
     console.error("[AI] Delete color vectors failed:", getErrorMessage(err));
+    throw err;
   } finally {
     invalidateVectorSearch();
   }
@@ -1397,6 +1429,18 @@ function diagLog(msg: string) {
 
 // ── 颜色向量回填 ─────────────────────────────────────────────────────
 function startColorBackfill(): void {
+  const db = getDatabase();
+  const generation = vectorDbGeneration;
+  vectorOperationContext
+    .exit(() =>
+      drainVectorRemovals(
+        db,
+        deletePhotoVectors,
+        deleteColorVectors,
+        () => generation === vectorDbGeneration && !barriers
+      )
+    )
+    .catch(() => console.warn("[AI] Pending removals deferred"));
   // Detached work must acquire its own leases; it must not inherit startup's
   // reentrant lease and keep writing after startup has released the queue.
   vectorOperationContext
@@ -1480,18 +1524,24 @@ export async function backfillColorVectors(): Promise<{
   let backfilled = 0;
   let failed = 0;
 
-  for (let i = 0; i < total; i += BATCH) {
+  let cursor = 0;
+  while (cursor >= 0 && db === getDatabase()) {
     const batch = db
       .select({
         id: photos.id,
         dominantColors: photos.dominantColors,
+        analysisGeneration: photos.analysisGeneration,
         contentRevision: photos.contentRevision,
       })
       .from(photos)
-      .where(needsBackfill)
+      .where(and(needsBackfill, sql`${photos.id} > ${cursor}`))
+      .orderBy(photos.id)
       .limit(BATCH)
-      .offset(i)
       .all();
+    if (!batch.length) {
+      break;
+    }
+    cursor = batch.at(-1)?.id ?? -1;
     const entries: ColorVectorEntry[] = [];
 
     for (const row of batch) {
@@ -1527,6 +1577,7 @@ export async function backfillColorVectors(): Promise<{
           r: color.r,
           g: color.g,
           b: color.b,
+          analysisGeneration: row.analysisGeneration,
           contentRevision: row.contentRevision,
         });
       } catch {
@@ -1541,12 +1592,37 @@ export async function backfillColorVectors(): Promise<{
             return false;
           }
           await upsertColorVectors(entries);
-          return true;
+          return db
+            .select({
+              id: photos.id,
+              generation: photos.analysisGeneration,
+              revision: photos.contentRevision,
+            })
+            .from(photos)
+            .where(
+              and(
+                inArray(
+                  photos.id,
+                  entries.map((e) => e.photoId)
+                ),
+                isNull(photos.deletedAt),
+                eq(photos.contentRevision, photos.colorRevision)
+              )
+            )
+            .all()
+            .filter((row) =>
+              entries.some(
+                (e) =>
+                  e.photoId === row.id &&
+                  e.analysisGeneration === row.generation &&
+                  e.contentRevision === row.revision
+              )
+            ).length;
         });
-        if (!written) {
+        if (written === false) {
           return { total, backfilled };
         }
-        backfilled += entries.length;
+        backfilled += written;
       } catch (err: unknown) {
         failed += entries.length;
         console.error(

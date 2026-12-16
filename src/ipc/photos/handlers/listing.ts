@@ -12,15 +12,20 @@ import {
   photos,
   photoTags,
 } from "@/db/schema";
+import {
+  drainVectorRemovals,
+  queueVectorRemoval,
+} from "@/services/ai/removal-journal";
 import { mediaCatalogColumns } from "@/services/gallery-listing";
 import { gifMetadataColumns } from "@/services/gif-metadata";
+import { cleanThumbnails, idBatches } from "@/services/library-batches";
 import { libraryStatusColumns } from "@/services/library-status-query";
 import { readPhotoExif } from "@/services/photo-exif";
 import { buildPhotoListFilter } from "@/services/photo-list-filter";
 
 const _GLOB_WILDCARD_RE = /[*?[]/;
 
-import { deletePhotoVectors } from "@/services/ai-embedder";
+import { deleteColorVectors, deletePhotoVectors } from "@/services/ai-embedder";
 import {
   getFolderSubtreeIds,
   getFolderTotalPhotoCounts,
@@ -166,11 +171,14 @@ export const deleteFolder = os.input(IdSchema).handler(async ({ input }) => {
   //    This includes both active and soft-deleted photos — when the original
   //    Active photos are removed with the folder. Soft-deleted photos keep
   //    their retention period and become unassigned through the folder FK.
-  const folderPhotos = db
-    .select({ id: photos.id, path: photos.path, deletedAt: photos.deletedAt })
-    .from(photos)
-    .where(inArray(photos.folderId, allFolderIds))
-    .all();
+  const folderSet = new Set(allFolderIds);
+  const folderPhotos = idBatches(allFolderIds).flatMap((batch) =>
+    db
+      .select({ id: photos.id, path: photos.path, deletedAt: photos.deletedAt })
+      .from(photos)
+      .where(inArray(photos.folderId, batch))
+      .all()
+  );
   // 3) Also catch orphan photos under the folder path that have no valid folderId
   const escapedPath = folder.path.replace(/'/g, "''");
   const normalizedPath = escapedPath.replace(/\\/g, "/");
@@ -200,13 +208,14 @@ export const deleteFolder = os.input(IdSchema).handler(async ({ input }) => {
   db.transaction(() => {
     forgetInterruptedImports(
       folderHierarchy
-        .filter((entry) => allFolderIds.includes(entry.id))
+        .filter((entry) => folderSet.has(entry.id))
         .map((entry) => entry.path)
     );
-    if (allPhotoIds.length > 0) {
-      db.delete(exifData).where(inArray(exifData.photoId, allPhotoIds)).run();
-      db.delete(photoTags).where(inArray(photoTags.photoId, allPhotoIds)).run();
-      db.delete(photos).where(inArray(photos.id, allPhotoIds)).run();
+    queueVectorRemoval(db, allPhotoIds);
+    for (const chunk of idBatches(allPhotoIds)) {
+      db.delete(exifData).where(inArray(exifData.photoId, chunk)).run();
+      db.delete(photoTags).where(inArray(photoTags.photoId, chunk)).run();
+      db.delete(photos).where(inArray(photos.id, chunk)).run();
     }
 
     for (const fid of descendantIds) {
@@ -229,10 +238,8 @@ export const deleteFolder = os.input(IdSchema).handler(async ({ input }) => {
       .where(sql`${faceIdentityMembers.faceVectorId} IS NULL`)
       .all()
       .map((r) => r.id);
-    if (emptyIds.length > 0) {
-      db.delete(faceIdentities)
-        .where(inArray(faceIdentities.id, emptyIds))
-        .run();
+    for (const chunk of idBatches(emptyIds)) {
+      db.delete(faceIdentities).where(inArray(faceIdentities.id, chunk)).run();
     }
     // Recalculate faceCount for identities that still have members
     db.run(
@@ -245,16 +252,10 @@ export const deleteFolder = os.input(IdSchema).handler(async ({ input }) => {
   }
 
   // 5) Clean up thumbnails, AI vectors (outside transaction, best-effort)
-  for (const p of allPhotoPaths) {
-    deletePhotoThumbnails(p);
-  }
-  if (allPhotoIds.length > 0) {
-    try {
-      await deletePhotoVectors(allPhotoIds);
-    } catch (err) {
-      console.error("[AI] deleteFolder vector cleanup failed:", err);
-    }
-  }
+  await Promise.all([
+    cleanThumbnails(allPhotoPaths, deletePhotoThumbnails),
+    drainVectorRemovals(db, deletePhotoVectors, deleteColorVectors),
+  ]);
 
   // 6) Reload folder matcher so watchers pick up the change
   reloadFolderMatcher();
