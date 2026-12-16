@@ -16,7 +16,8 @@ import { importPathKey } from "@/utils/import-path";
 import { containsLibraryPath } from "@/utils/library-roots";
 import { createLogger } from "@/utils/logger";
 import { gifMetadata } from "../../scripts/gif-frames.mjs";
-import { deletePhotoVectors } from "./ai-embedder";
+import type { ColorVectorEntry } from "./ai/vector-db";
+import { deleteColorVectors, deletePhotoVectors } from "./ai-embedder";
 import {
   createBackgroundWatcher,
   type FileWatcherHandle,
@@ -682,12 +683,9 @@ function computeHueBucket(dominantColorsJson: string | null): number | null {
   }
 }
 
-function queuePrimaryColorVectorUpsert(
-  photoId: number,
-  dominantColors: string | null
-): void {
+function primaryColor(dominantColors: string | null) {
   if (!dominantColors) {
-    return;
+    return null;
   }
 
   try {
@@ -698,10 +696,26 @@ function queuePrimaryColorVectorUpsert(
       weight: number;
     }>;
     const primary = palette[0];
-    if (!primary) {
-      return;
+    if (
+      primary &&
+      [primary.r, primary.g, primary.b].every(
+        (value) => Number.isFinite(value) && value >= 0 && value <= 255
+      )
+    ) {
+      return { r: primary.r, g: primary.g, b: primary.b };
     }
+  } catch {
+    // Invalid palette JSON should not block indexing.
+  }
+  return null;
+}
 
+function queuePrimaryColorVectorUpsert(
+  photoId: number,
+  dominantColors: string | null
+): void {
+  const primary = primaryColor(dominantColors);
+  if (primary) {
     import("./ai/vector-db")
       .then(({ upsertColorVector }) =>
         upsertColorVector(photoId, primary.r, primary.g, primary.b)
@@ -709,8 +723,35 @@ function queuePrimaryColorVectorUpsert(
       .catch(() => {
         /* best-effort */
       });
+  }
+}
+
+async function writeImportedColors(
+  entries: Required<ColorVectorEntry>[],
+  current: () => boolean
+): Promise<void> {
+  try {
+    const { upsertColorVectors } = await import("./ai/vector-db");
+    if (current()) {
+      await upsertColorVectors(entries, current);
+    }
   } catch {
-    // Invalid palette JSON should not block indexing.
+    log.warn(
+      { count: entries.length },
+      "Import color write failed; scheduling refresh"
+    );
+    try {
+      const { retryImportedColors } = await import("./library-content-refresh");
+      if (current()) {
+        retryImportedColors(entries);
+      }
+    } catch {
+      // colorRevision stays pending so startup can restore the jobs.
+      log.warn(
+        { count: entries.length },
+        "Import color refresh deferred until restart"
+      );
+    }
   }
 }
 
@@ -1211,6 +1252,7 @@ export async function scanFolder(
   const heifBefore = getHeifImportMetrics();
   const scanToken = { cancelled: false };
   activeScanToken = scanToken;
+  let colorWrite: Promise<void> | undefined;
   let incomplete = false;
   const newPhotoIds: number[] = [];
   const createdFolderIds: number[] = [];
@@ -1764,109 +1806,99 @@ export async function scanFolder(
         if (batch.length === 0) {
           continue;
         }
-        const photoRecords = batch.map((r) => r.photoRecord);
-
-        try {
-          const insertedPairs: Array<{
-            photoId: number;
-            record: (typeof batch)[number];
-          }> = [];
-
-          db.transaction(() => {
-            const insertedIds = db
-              .insert(photos)
-              .values(photoRecords)
-              .returning({ insertedId: photos.id })
-              .all();
-
-            for (let j = 0; j < insertedIds.length; j++) {
-              const photoId = insertedIds[j].insertedId;
-              const record = batch[j];
-
-              photoIds.push(photoId);
-              newPhotoIds.push(photoId);
-              insertedPairs.push({ photoId, record });
-
-              if (record.exifRecord) {
-                try {
-                  record.exifRecord.photoId = photoId;
-                  db.insert(exifData).values(record.exifRecord).run();
-                } catch (err: unknown) {
-                  log.warn(
-                    { filePath: record.photoRecord.path, err },
-                    "EXIF insert failed"
-                  );
-                }
+        const palettes = batch.map(({ photoRecord }) =>
+          primaryColor(photoRecord.dominantColors)
+        );
+        // A crash between the SQLite commit and the Lance write is recovered
+        // by the existing color-revision scan on startup.
+        const photoRecords = batch.map(({ photoRecord }, index) => ({
+          ...photoRecord,
+          colorRevision: palettes[index] ? -1 : 0,
+        }));
+        const insertRows = (rows: typeof photoRecords, offset: number) => {
+          const inserted = db
+            .insert(photos)
+            .values(rows)
+            .returning({
+              photoId: photos.id,
+              contentRevision: photos.contentRevision,
+              analysisGeneration: photos.analysisGeneration,
+            })
+            .all();
+          return inserted.map((row, i) => {
+            const index = offset + i;
+            const record = batch[index];
+            if (record.exifRecord) {
+              try {
+                db.insert(exifData)
+                  .values({ ...record.exifRecord, photoId: row.photoId })
+                  .run();
+              } catch (err: unknown) {
+                log.warn(
+                  { filePath: record.photoRecord.path, err },
+                  "EXIF insert failed"
+                );
               }
             }
+            return { row, index };
           });
+        };
 
-          requestLibraryHashBackfill();
-          for (const { photoId, record } of insertedPairs) {
-            if (record.photoRecord.mediaType === "video") {
-              scheduleVideoPreviews();
-              continue;
-            }
-            checkNewPhotoDuplicates(
-              photoId,
-              record.phash,
-              record.photoRecord.path,
-              record.stat.size
-            );
-            queuePrimaryColorVectorUpsert(
-              photoId,
-              record.photoRecord.dominantColors
-            );
-          }
+        let committed: ReturnType<typeof insertRows>;
+        try {
+          committed = db.transaction(() => insertRows(photoRecords, 0));
         } catch (err: unknown) {
-          // Fallback to individual inserts if batch fails
           log.warn(
             { err },
             "Batch insert failed, falling back to individual inserts"
           );
-          for (const record of batch) {
+          committed = [];
+          for (const [index, record] of photoRecords.entries()) {
             try {
-              const result = db
-                .insert(photos)
-                .values(record.photoRecord)
-                .returning({ insertedId: photos.id })
-                .get();
-
-              if (result) {
-                const photoId = result.insertedId;
-                photoIds.push(photoId);
-                newPhotoIds.push(photoId);
-                if (record.photoRecord.mediaType === "video") {
-                  scheduleVideoPreviews();
-                  continue;
-                }
-                requestLibraryHashBackfill();
-
-                checkNewPhotoDuplicates(
-                  photoId,
-                  record.phash,
-                  record.photoRecord.path,
-                  record.stat.size
-                );
-                queuePrimaryColorVectorUpsert(
-                  photoId,
-                  record.photoRecord.dominantColors
-                );
-
-                if (record.exifRecord) {
-                  try {
-                    record.exifRecord.photoId = photoId;
-                    db.insert(exifData).values(record.exifRecord).run();
-                  } catch {
-                    /* skip */
-                  }
-                }
-              }
+              committed.push(...insertRows([record], index));
             } catch {
               skipped++;
               failed++;
             }
           }
+        }
+
+        // Only publish committed rows. Keep the original index even if an
+        // individual insert failed, so palettes stay paired with their photos.
+        const colors: Required<ColorVectorEntry>[] = [];
+        for (const { row, index } of committed) {
+          photoIds.push(row.photoId);
+          newPhotoIds.push(row.photoId);
+          const palette = palettes[index];
+          if (palette) {
+            colors.push({ ...row, ...palette });
+          }
+        }
+        if (committed.length) {
+          requestLibraryHashBackfill();
+        }
+        for (const { row, index } of committed) {
+          const record = batch[index];
+          if (record.photoRecord.mediaType === "video") {
+            scheduleVideoPreviews();
+            continue;
+          }
+          checkNewPhotoDuplicates(
+            row.photoId,
+            record.phash,
+            record.photoRecord.path,
+            record.stat.size
+          );
+        }
+        if (colors.length) {
+          // Overlap one write with preparation of the next page, without
+          // filling the shared queue ahead of embedding, search or shutdown.
+          await colorWrite;
+          if (!current()) {
+            scanToken.cancelled = true;
+            break;
+          }
+          colorWrite = writeImportedColors(colors, current);
         }
       }
 
@@ -1877,6 +1909,7 @@ export async function scanFolder(
       }
     }
 
+    await colorWrite;
     if (skipped > 0) {
       log.info(
         { indexed: photoIds.length, skipped, total: files.length },
@@ -2043,6 +2076,8 @@ export async function scanFolder(
       folderExisted,
     };
   } catch (error) {
+    scanToken.cancelled = true;
+    await colorWrite;
     const inserted =
       newPhotoIds.length > 0
         ? db
@@ -2059,7 +2094,10 @@ export async function scanFolder(
       for (const record of inserted) {
         deletePhotoThumbnails(record.path);
       }
-      await deletePhotoVectors(newPhotoIds).catch(() => {
+      await Promise.all([
+        deletePhotoVectors(newPhotoIds),
+        deleteColorVectors(newPhotoIds),
+      ]).catch(() => {
         /* best-effort rollback */
       });
     }

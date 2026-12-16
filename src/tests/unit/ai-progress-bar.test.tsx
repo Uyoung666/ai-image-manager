@@ -372,6 +372,58 @@ describe("AiProgressBar", () => {
     expect(ipc.client.photos.resetAiIndex).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { label: "aiResume", action: "resumeAiIndexing" },
+    { label: "cancel", action: "cancelAiIndexing" },
+  ] as const)("allows $label before the first batch is saved", async ({
+    label,
+    action,
+  }) => {
+    const photos = ipc.client.photos;
+    vi.mocked(photos.getAiProgress).mockResolvedValue({
+      ...idle,
+      controlState: "paused",
+      isPaused: true,
+      phase: "embedding",
+      total: 42,
+    });
+    render(<AiProgressBar />);
+    const button = await screen.findByRole("button", { name: label });
+    expect(button).toBeEnabled();
+    expect(screen.queryByText("aiStartIndex")).toBeNull();
+    vi.mocked(photos.getAiProgress).mockResolvedValue(
+      action === "cancelAiIndexing"
+        ? idle
+        : {
+            ...idle,
+            phase: "embedding",
+            controlState: "running",
+            isActive: true,
+          }
+    );
+    fireEvent.click(button);
+    expect(
+      await screen.findByRole("button", {
+        name: action === "cancelAiIndexing" ? "aiStartIndex" : "aiPause",
+      })
+    ).toBeEnabled();
+    expect(photos[action]).toHaveBeenCalledExactlyOnceWith({});
+    expect(photos.startAiIndexing).not.toHaveBeenCalled();
+  });
+
+  it("disables resume while the first batch is pausing", async () => {
+    vi.mocked(ipc.client.photos.getAiProgress).mockResolvedValue({
+      ...idle,
+      controlState: "pausing",
+      phase: "embedding",
+      isActive: true,
+    });
+    render(<AiProgressBar />);
+    expect(
+      await screen.findByRole("button", { name: "aiResume" })
+    ).toBeDisabled();
+  });
+
   it("renders resume controls from backend paused state after mount", async () => {
     vi.mocked(ipc.client.photos.getAiProgress).mockResolvedValue({
       controlState: "paused",

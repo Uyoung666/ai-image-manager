@@ -31,6 +31,7 @@ vi.mock("@/services/ai-embedder", () => ({
 }));
 vi.mock("@/services/ai/vector-db", () => ({
   upsertColorVector: state.colorVector,
+  upsertColorVectors: state.colorVector,
 }));
 
 const COUNT = 48;

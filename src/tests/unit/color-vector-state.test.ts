@@ -11,6 +11,7 @@ import {
   searchByColorVector,
   upsertColorVector,
   upsertColorVectors,
+  withVectorDbOperation,
 } from "@/services/ai/vector-db";
 import { getVectorSearchRevision } from "@/services/search-revision";
 
@@ -28,11 +29,69 @@ beforeEach(() => {
   state.db = db;
 });
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   setColorTable(null);
   sqlite.close();
 });
 
 describe("color vector state", () => {
+  it("distinguishes a slow write from its waiting follower and clears both timers", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const write = withVectorDbOperation(
+      () => new Promise<void>((resolve) => setTimeout(resolve, 11_000)),
+      { kind: "color", count: 50 }
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    const queued = withVectorDbOperation(
+      () => new Promise<void>((resolve) => setTimeout(resolve, 25)),
+      { kind: "embedding", count: 20 }
+    );
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(warn).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ kind: "color", phase: "running", waiting: 1 })
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        kind: "embedding",
+        phase: "queued",
+        waiting: 1,
+      })
+    );
+    await vi.advanceTimersByTimeAsync(11_000);
+    await Promise.all([write, queued]);
+    expect(info).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        kind: "embedding",
+        ahead: 1,
+        queueMs: 11_000,
+        executionMs: 25,
+        count: 20,
+      })
+    );
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it("discards queued colors on a library switch even if IDs are reused", async () => {
+    const table = { delete: vi.fn(), add: vi.fn() };
+    setColorTable(table as unknown as Table);
+    const previous = state.db;
+    const write = upsertColorVector(1, 10, 20, 30);
+    state.db = drizzle(sqlite);
+    try {
+      await write;
+      expect(table.delete).not.toHaveBeenCalled();
+      expect(table.add).not.toHaveBeenCalled();
+    } finally {
+      state.db = previous;
+    }
+  });
+
   it("serializes delete/add with searches and invalidates cached sessions", async () => {
     const events: string[] = [];
     let release: () => void = () => undefined;

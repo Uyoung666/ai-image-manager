@@ -61,6 +61,7 @@ describe("WhatsNewPage", () => {
 
   it("registers the current release before previous versions", () => {
     expect(changelogEntries.map((entry) => entry.version)).toEqual([
+      "2.3.2",
       "2.3.1",
       "2.3.0",
       "2.2.12",

@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import { app } from "electron";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { photos } from "@/db/schema";
 import {
@@ -19,13 +20,19 @@ import {
   setPhotoTable,
 } from "@/services/ai/state";
 import { batchSuggestTags } from "@/services/ai/tag-suggester";
+import { deletePhotoVectors } from "@/services/ai/vector-db";
 import { recordAiFailure } from "@/services/ai-failure-diagnostics";
-import type { embedWithPool } from "@/services/embed-worker-pool";
+import {
+  EmbeddingProviderError,
+  type embedWithPool,
+  initWorkerPool,
+} from "@/services/embed-worker-pool";
 import { TestRuntime } from "@/tests/helpers/test-runtime";
 
 const fixture = vi.hoisted(() => ({
   db: undefined as unknown,
   embed: vi.fn<typeof embedWithPool>(),
+  gpuEnabled: false,
   mergeExecute: vi.fn().mockResolvedValue(undefined),
   table: {
     add: vi.fn().mockResolvedValue(undefined),
@@ -57,18 +64,21 @@ vi.mock("@/services/ai/vector-db", () => ({
   persistActiveVectorFingerprint: vi.fn().mockResolvedValue(undefined),
   withVectorDbOperation: <T>(operation: () => Promise<T>) => operation(),
 }));
-vi.mock("@/services/embed-worker-pool", () => ({
+vi.mock("@/services/embed-worker-pool", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/embed-worker-pool")>()),
   embedWithPool: fixture.embed,
   getPoolInitProgress: () => 100,
   initWorkerPool: vi.fn().mockResolvedValue(undefined),
-  isEmbeddingProviderError: () => false,
   shutdownPool: vi.fn(),
 }));
 vi.mock("@/services/library-change", () => ({ notifyLibraryChange: vi.fn() }));
 vi.mock("@/services/search-revision", () => ({
   invalidateVectorSearch: vi.fn(),
 }));
-vi.mock("@/services/settings-manager", () => ({ getSetting: () => null }));
+vi.mock("@/services/settings-manager", () => ({
+  getSetting: (key: string) =>
+    key === "gpu.enabled" && fixture.gpuEnabled ? "true" : null,
+}));
 
 let sqlite: Database.Database;
 let db: ReturnType<typeof drizzle>;
@@ -77,6 +87,7 @@ let runtime: TestRuntime;
 beforeEach(async () => {
   vi.clearAllMocks();
   fixture.embed.mockReset();
+  fixture.gpuEnabled = false;
   setAiControlState("idle");
   setPhotoTable(
     fixture.table as unknown as Parameters<typeof setPhotoTable>[0]
@@ -121,6 +132,49 @@ function reportBatch(
     }
   );
 }
+
+it("rolls back a partial DirectML batch before one complete CPU retry", async () => {
+  vi.spyOn(app, "getPath").mockReturnValue(runtime.root);
+  fixture.gpuEnabled = true;
+  fixture.embed.mockImplementationOnce(
+    async (inputs, _progress, _stop, persist) => {
+      await persist?.([{ id: 1, vector: [1, 0] }], inputs.slice(0, 1));
+      expect(photo(1)?.isAiProcessed).toBe(true);
+      throw new EmbeddingProviderError(
+        "DirectML worker 1 exited during embedding"
+      );
+    }
+  );
+  const ids = [1, 2, 3, 4];
+  reportBatch(
+    ids.map((id) => ({ id, vector: [0, 1] })),
+    () => {
+      expect(deletePhotoVectors).toHaveBeenCalledExactlyOnceWith([1]);
+      expect(photo(1)?.isAiProcessed).toBe(false);
+    }
+  );
+  const onCompleted = vi.fn();
+  await expect(embedAllPhotos(undefined, { onCompleted })).resolves.toBe(4);
+  expect(vi.mocked(initWorkerPool).mock.calls.map((call) => call[1])).toEqual([
+    true,
+    false,
+  ]);
+  expect(fixture.embed).toHaveBeenCalledTimes(2);
+  expect(batchSuggestTags).toHaveBeenCalledExactlyOnceWith(
+    ids,
+    expect.any(Function)
+  );
+  expect(onCompleted).toHaveBeenCalledOnce();
+  expect(currentProgress).toMatchObject({
+    phase: "complete",
+    processed: 4,
+    total: 4,
+  });
+  expect(ids.every((id) => photo(id)?.isAiProcessed)).toBe(true);
+  fixture.table.countRows.mockResolvedValueOnce(4);
+  await embedAllPhotos();
+  expect(fixture.embed).toHaveBeenCalledTimes(2);
+});
 
 it("replaces a legacy GIF vector without deleting the previous search row", async () => {
   const animated = photo(1);

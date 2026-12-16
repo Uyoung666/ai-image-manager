@@ -99,9 +99,37 @@ test("pauses active AI through the UI and resumes only after an explicit restart
         { timeout: 30_000 }
       )
       .toEqual([{ value: "true" }]);
-    await expect(
-      page.getByRole("button", { name: "Resume", exact: true })
-    ).toBeVisible({ timeout: 30_000 });
+    const resume = page.getByRole("button", { name: "Resume", exact: true });
+    await expect(resume).toBeVisible({ timeout: 30_000 });
+    await expect(resume).toBeEnabled({ timeout: 30_000 });
+    const cancel = page.getByRole("button", { name: "Cancel", exact: true });
+    for (const [width, height] of [
+      [720, 480],
+      [900, 600],
+      [1280, 800],
+    ]) {
+      await app.evaluate(
+        ({ BrowserWindow }, size) => {
+          BrowserWindow.getAllWindows()[0].setContentSize(
+            size.width,
+            size.height
+          );
+        },
+        { width, height }
+      );
+      await expect
+        .poll(() => page.evaluate(() => [innerWidth, innerHeight]))
+        .toEqual([width, height]);
+      for (const button of [resume, cancel]) {
+        await button.scrollIntoViewIfNeeded();
+        await expect(button).toBeInViewport({ ratio: 1 });
+      }
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth
+        )
+      ).toBe(true);
+    }
     await app.close();
     app = await launch();
     page = await app.firstWindow();

@@ -194,21 +194,58 @@ let vectorDbInitPromise: Promise<void> | null = null;
 let vectorDbGeneration = 0;
 let vectorDbOperationTail = Promise.resolve();
 const vectorOperationContext = new AsyncLocalStorage<{ active: boolean }>();
+let pendingOperations = 0;
+const SLOW_VECTOR_OPERATION_MS = 10_000;
+
+interface VectorOperationInfo {
+  count: number;
+  kind: "color" | "embedding";
+}
 
 /** Serialize initialization, rebuild/close, embedding and search IO. */
 export function withVectorDbOperation<T>(
-  operation: () => Promise<T> | T
+  operation: () => Promise<T> | T,
+  info?: VectorOperationInfo
 ): Promise<T> {
   if (vectorOperationContext.getStore()?.active) {
     return Promise.resolve().then(operation);
   }
+  const queuedAt = performance.now();
+  const ahead = pendingOperations++;
+  let startedAt: number | undefined;
+  const timing = () => {
+    const now = performance.now();
+    return {
+      kind: info?.kind ?? "other",
+      count: info?.count,
+      ahead,
+      // Exactly one operation owns the serialized queue while it's running.
+      waiting: pendingOperations - 1,
+      queueMs: Math.round((startedAt ?? now) - queuedAt),
+      executionMs: startedAt === undefined ? 0 : Math.round(now - startedAt),
+    };
+  };
+  const slow = setTimeout(() => {
+    console.warn("[AI] Slow vector operation", {
+      ...timing(),
+      phase: startedAt === undefined ? "queued" : "running",
+    });
+  }, SLOW_VECTOR_OPERATION_MS);
+  slow.unref?.();
   const execute = () => {
+    startedAt = performance.now();
     const lease = { active: true };
     return vectorOperationContext.run(lease, async () => {
       try {
         return await operation();
       } finally {
         lease.active = false;
+        clearTimeout(slow);
+        const stats = timing();
+        pendingOperations--;
+        if (info || performance.now() - queuedAt >= SLOW_VECTOR_OPERATION_MS) {
+          console.info("[AI] Vector operation timing", stats);
+        }
       }
     });
   };
@@ -1156,7 +1193,7 @@ async function initColorTable(db: LanceConnection): Promise<void> {
   }
 }
 
-interface ColorVectorEntry {
+export interface ColorVectorEntry {
   analysisGeneration?: number;
   b: number;
   contentRevision?: number;
@@ -1179,74 +1216,91 @@ export function upsertColorVector(
   ]);
 }
 
-export function upsertColorVectors(entries: ColorVectorEntry[]): Promise<void> {
-  return withVectorDbOperation(async () => {
-    const table = colorTable;
-    if (!entries.length) {
-      return;
-    }
-    if (!table) {
-      throw new Error("color vector table is not initialized");
-    }
-    const db = getDatabase();
-    const match = (entry: ColorVectorEntry) =>
-      and(
-        eq(photos.id, entry.photoId),
-        isNull(photos.deletedAt),
-        eq(photos.contentRevision, entry.contentRevision ?? 0),
-        entry.analysisGeneration === undefined
-          ? undefined
-          : eq(photos.analysisGeneration, entry.analysisGeneration),
-        eq(photos.metadataRevision, photos.contentRevision)
-      );
-    const current = entries.filter((entry) =>
-      db.select({ id: photos.id }).from(photos).where(match(entry)).get()
-    );
-    if (!current.length) {
-      return;
-    }
-    try {
-      await table.delete(
-        buildPhotoIdFilter(current.map((entry) => entry.photoId))
-      );
-      await table.add(
-        current.map((entry) => ({
-          photo_id: entry.photoId,
-          vector: [entry.r, entry.g, entry.b],
-          content_revision: entry.contentRevision ?? 0,
-        }))
-      );
-      if (db !== getDatabase()) {
+export function upsertColorVectors(
+  entries: ColorVectorEntry[],
+  isCurrent: () => boolean = () => true
+): Promise<void> {
+  const generation = vectorDbGeneration;
+  const db = getDatabase();
+  return withVectorDbOperation(
+    async () => {
+      const table = colorTable;
+      if (
+        !entries.length ||
+        generation !== vectorDbGeneration ||
+        db !== getDatabase() ||
+        !isCurrent()
+      ) {
         return;
       }
-      const stale = db.transaction((tx) =>
-        current.filter(
-          (entry) =>
-            tx
-              .update(photos)
-              .set({ colorRevision: entry.contentRevision ?? 0 })
-              .where(match(entry))
-              .run().changes !== 1
-        )
-      );
-      if (stale.length) {
-        await table.delete(
-          stale
-            .map(
-              (entry) =>
-                "(photo_id = " +
-                entry.photoId +
-                " AND content_revision = " +
-                (entry.contentRevision ?? 0) +
-                ")"
-            )
-            .join(" OR ")
-        );
+      if (!table) {
+        throw new Error("color vector table is not initialized");
       }
-    } finally {
-      invalidateVectorSearch();
-    }
-  });
+      const match = (entry: ColorVectorEntry) =>
+        and(
+          eq(photos.id, entry.photoId),
+          isNull(photos.deletedAt),
+          eq(photos.contentRevision, entry.contentRevision ?? 0),
+          entry.analysisGeneration === undefined
+            ? undefined
+            : eq(photos.analysisGeneration, entry.analysisGeneration),
+          eq(photos.metadataRevision, photos.contentRevision)
+        );
+      const current = entries.filter((entry) =>
+        db.select({ id: photos.id }).from(photos).where(match(entry)).get()
+      );
+      if (!current.length) {
+        return;
+      }
+      try {
+        await table.delete(
+          buildPhotoIdFilter(current.map((entry) => entry.photoId))
+        );
+        if (db !== getDatabase() || table !== colorTable || !isCurrent()) {
+          return;
+        }
+        await table.add(
+          current.map((entry) => ({
+            photo_id: entry.photoId,
+            vector: [entry.r, entry.g, entry.b],
+            content_revision: entry.contentRevision ?? 0,
+          }))
+        );
+        if (db !== getDatabase() || table !== colorTable) {
+          return;
+        }
+        const cancelled = !isCurrent();
+        const stale = db.transaction((tx) =>
+          current.filter(
+            (entry) =>
+              cancelled ||
+              tx
+                .update(photos)
+                .set({ colorRevision: entry.contentRevision ?? 0 })
+                .where(match(entry))
+                .run().changes !== 1
+          )
+        );
+        if (stale.length) {
+          await table.delete(
+            stale
+              .map(
+                (entry) =>
+                  "(photo_id = " +
+                  entry.photoId +
+                  " AND content_revision = " +
+                  (entry.contentRevision ?? 0) +
+                  ")"
+              )
+              .join(" OR ")
+          );
+        }
+      } finally {
+        invalidateVectorSearch();
+      }
+    },
+    { kind: "color", count: entries.length }
+  );
 }
 
 /** 颜色向量 ANN 搜索。colorTable 不可用时返回 null，调用方降级 SQLite UDF。 */

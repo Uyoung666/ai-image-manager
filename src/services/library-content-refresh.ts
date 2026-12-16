@@ -14,6 +14,7 @@ import {
 import type { LibraryRefreshMode } from "@/types/library-reliability";
 import { createLogger } from "@/utils/logger";
 import { resetEmbeddingRefreshRetry } from "./ai/embedding-refresh-retries";
+import type { ColorVectorEntry } from "./ai/vector-db";
 import { FULL_FILE_HASH_VERSION } from "./file-hash";
 import { hashLibraryFile } from "./library-moves";
 import type { LibraryFileObservation } from "./library-source";
@@ -21,6 +22,8 @@ import { invalidateVectorSearch } from "./search-revision";
 
 const log = createLogger("library-content-refresh");
 const MAX_ATTEMPTS = 4;
+// Zero is reserved for legacy jobs. Explicit refreshes use monotonic timestamps.
+const COLOR_RECOVERY_REQUEST_ID = 1;
 type RefreshDb = ReturnType<typeof getDatabase>;
 type RefreshJob = typeof libraryRefreshJobs.$inferSelect;
 type RefreshPhase = RefreshJob["phase"];
@@ -589,7 +592,7 @@ async function refreshOne(
       return;
     }
     if (job.phase === "color") {
-      await publishColor(row);
+      await publishColor(row, job.requestId);
       if (!isCurrent()) {
         return;
       }
@@ -742,7 +745,17 @@ function jobMatch(job: RefreshJob) {
   );
 }
 
-async function publishColor(row: typeof photos.$inferSelect): Promise<void> {
+async function publishColor(
+  row: typeof photos.$inferSelect,
+  requestId: number
+): Promise<void> {
+  // Startup can finish a bulk color backfill before the import retry runs.
+  if (
+    requestId === COLOR_RECOVERY_REQUEST_ID &&
+    row.colorRevision === row.contentRevision
+  ) {
+    return;
+  }
   if (row.dominantColors) {
     const { upsertColorVector } = await import("./ai/vector-db");
     const primary = (
@@ -831,12 +844,49 @@ function recoverRefreshJobs(): void {
         )
       )
       .run();
-    tx.run(
-      sql.raw(
-        "INSERT INTO library_refresh_jobs (photo_id, content_revision, phase, request_id) SELECT id, content_revision, 'color', 1 FROM photos WHERE deleted_at IS NULL AND metadata_revision = content_revision AND color_revision <> content_revision AND dominant_colors IS NOT NULL ON CONFLICT(photo_id) DO NOTHING"
-      )
-    );
+    tx.run(sql`INSERT INTO library_refresh_jobs (photo_id, content_revision, phase, request_id)
+      SELECT id, content_revision, 'color', ${COLOR_RECOVERY_REQUEST_ID} FROM photos
+      WHERE deleted_at IS NULL AND metadata_revision = content_revision
+        AND color_revision <> content_revision AND dominant_colors IS NOT NULL
+      ON CONFLICT(photo_id) DO NOTHING`);
   });
+}
+
+/** A failed import must not replace a newer metadata/preview repair or reset its retry budget. */
+export function retryImportedColors(
+  entries: Required<ColorVectorEntry>[]
+): void {
+  const db = getDatabase();
+  db.transaction((tx) => {
+    for (const entry of entries) {
+      const current = tx
+        .select({ id: photos.id })
+        .from(photos)
+        .where(
+          and(
+            eq(photos.id, entry.photoId),
+            eq(photos.contentRevision, entry.contentRevision),
+            eq(photos.metadataRevision, entry.contentRevision),
+            eq(photos.analysisGeneration, entry.analysisGeneration),
+            eq(photos.colorRevision, -1),
+            isNull(photos.deletedAt)
+          )
+        )
+        .get();
+      if (current) {
+        tx.insert(libraryRefreshJobs)
+          .values({
+            photoId: entry.photoId,
+            contentRevision: entry.contentRevision,
+            phase: "color",
+            requestId: COLOR_RECOVERY_REQUEST_ID,
+          })
+          .onConflictDoNothing()
+          .run();
+      }
+    }
+  });
+  wakeLibraryContentRefresh();
 }
 
 export function wakeLibraryContentRefresh(): void {

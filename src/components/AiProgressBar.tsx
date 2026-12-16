@@ -408,11 +408,17 @@ export function AiProgressBar({
     );
   }
 
-  // Idle state: show start button (no active embedding, nothing processed yet)
+  const controlState = progress?.controlState ?? "idle";
+  const paused =
+    progress?.isPaused ||
+    controlState === "paused" ||
+    controlState === "pausing";
+  // An embedding run can pause before the first batch is saved.
   if (
     !progress ||
     (!progress.isActive &&
       progress.processed === 0 &&
+      !(progress.phase === "embedding" && paused) &&
       progress.phase !== "complete")
   ) {
     return (
@@ -475,11 +481,6 @@ export function AiProgressBar({
   } else if (progress.total > 0) {
     pct = Math.round((progress.processed / progress.total) * 100);
   }
-  const controlState = progress.controlState ?? "idle";
-  const paused =
-    progress.isPaused ||
-    controlState === "paused" ||
-    controlState === "pausing";
   const cancelling = controlState === "cancelling";
   let phaseLabel = t("aiIndexingProgress", {
     processed: progress.processed,

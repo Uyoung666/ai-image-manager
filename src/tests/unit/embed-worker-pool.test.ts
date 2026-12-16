@@ -388,6 +388,70 @@ describe("embed worker pool lifecycle", () => {
     }
   );
 
+  it.runIf(process.platform === "win32" && process.arch === "x64")(
+    "waits for the sibling write before reporting a DirectML inference crash",
+    async () => {
+      vi.stubEnv("AI_EMBED_BATCH_SIZE", "1");
+      gpuDetectorMock.probeEmbeddingGpuCapability.mockResolvedValue({
+        dmlAvailable: true,
+        probeTimeMs: 1,
+      });
+      const { initWorkerPool, embedWithPool, shutdownPool } = await import(
+        "@/services/embed-worker-pool"
+      );
+      const init = initWorkerPool("model-path", true);
+      await vi.advanceTimersByTimeAsync(0);
+      for (const child of childProcessMock.children) {
+        emitReady(child);
+      }
+      await vi.advanceTimersByTimeAsync(50);
+      await init;
+      const [first, second] = childProcessMock.children;
+      let release: () => void = () => undefined;
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const persist = vi.fn(() => blocked);
+      const failure = vi.fn();
+      const run = embedWithPool(
+        [
+          { id: 1, path: "one.jpg" },
+          { id: 2, path: "two.jpg" },
+        ],
+        undefined,
+        undefined,
+        persist
+      ).catch(failure);
+      await vi.advanceTimersByTimeAsync(0);
+      first.emit("message", {
+        type: "result",
+        ...getWorkerIdentity(first),
+        results: [{ id: 1, vector: normalizedVector() }],
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(persist).toHaveBeenCalledOnce();
+      const request = second.send.mock.calls.find(
+        ([message]) => message.type === "embed"
+      )?.[0];
+      second.emit("message", {
+        type: "photo-stage",
+        ...getWorkerIdentity(second),
+        id: 2,
+        requestId: request.requestId,
+        stage: "inference",
+      });
+      second.emit("exit", 3_221_225_477, null);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(failure).not.toHaveBeenCalled();
+      release();
+      await run;
+      expect(failure).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ code: "GPU_PROVIDER_FAILED" })
+      );
+      shutdownPool();
+    }
+  );
+
   it("rejects a worker whose ready identity does not match", async () => {
     vi.stubEnv("AI_EMBED_WORKERS", "1");
     const { initWorkerPool } = await import("@/services/embed-worker-pool");
@@ -506,6 +570,76 @@ describe("embed worker pool lifecycle", () => {
       results: [{ id: 0, vector: normalizedVector() }],
     });
     await expect(result).resolves.toHaveLength(768);
+    shutdownPool();
+  });
+
+  it.each([
+    42, 101,
+  ])("resumes after both workers report 40 of %i photos while persistence waits", async (count) => {
+    vi.stubEnv("AI_EMBED_BATCH_SIZE", "20");
+    const { embedWithPool, initWorkerPool, shutdownPool } = await import(
+      "@/services/embed-worker-pool"
+    );
+    const init = initWorkerPool("model-path");
+    for (const child of childProcessMock.children) {
+      emitReady(child);
+    }
+    await vi.advanceTimersByTimeAsync(50);
+    await init;
+    const inputs = Array.from({ length: count }, (_, id) => ({
+      id,
+      path: `${id}.jpg`,
+    }));
+    let release: () => void = () => undefined;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const stored: number[] = [];
+    const progress = vi.fn();
+    for (const child of childProcessMock.children) {
+      child.send.mockImplementation((msg) => {
+        if (msg.type !== "embed") {
+          return true;
+        }
+        const identity = {
+          ...getWorkerIdentity(child),
+          requestId: msg.requestId,
+        };
+        queueMicrotask(() => {
+          for (const photo of msg.photos) {
+            child.emit("message", {
+              type: "photo-progress",
+              ...identity,
+              id: photo.id,
+            });
+          }
+          child.emit("message", {
+            type: "result",
+            ...identity,
+            results: msg.photos.map(({ id }: { id: number }) => ({
+              id,
+              vector: normalizedVector(),
+            })),
+          });
+        });
+        return true;
+      });
+    }
+    const run = embedWithPool(inputs, progress, undefined, async (results) => {
+      await blocked;
+      stored.push(...results.map((row) => row.id));
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(progress).toHaveBeenLastCalledWith(40, count);
+    expect(stored).toHaveLength(0);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await run).toHaveLength(count);
+    expect(stored.sort((a, b) => a - b)).toEqual(
+      inputs.map((photo) => photo.id)
+    );
+    expect(progress).toHaveBeenCalledTimes(count);
+    expect(progress).toHaveBeenLastCalledWith(count, count);
     shutdownPool();
   });
 

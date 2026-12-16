@@ -5,7 +5,7 @@ import { getDatabase } from "@/db";
 import { exifData, folders, photos, photoTags } from "@/db/schema";
 import { invalidateCountCache } from "@/ipc/photos/handlers/listing";
 import { invalidateIndexStatsCache } from "@/ipc/photos/handlers/stats";
-import { deletePhotoVectors } from "@/services/ai-embedder";
+import { deleteColorVectors, deletePhotoVectors } from "@/services/ai-embedder";
 import { requestAutoIndex } from "@/services/ai-index-scheduler";
 import { reloadFolderMatcher } from "@/services/folder-matcher";
 import {
@@ -252,7 +252,10 @@ function cleanupCancelledImport(
     for (const r of records) {
       deletePhotoThumbnails(r.path);
     }
-    deletePhotoVectors(newPhotoIds).catch(() => {
+    Promise.all([
+      deletePhotoVectors(newPhotoIds),
+      deleteColorVectors(newPhotoIds),
+    ]).catch(() => {
       /* best-effort */
     });
   }

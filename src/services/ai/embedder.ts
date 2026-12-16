@@ -714,6 +714,14 @@ async function runEmbedding(
       return persistedIds.length;
     }
 
+    function persistBatch(results: EmbedResult[]): Promise<number> {
+      recordResults(results);
+      return withVectorDbOperation(() => persistEmbedResults(results), {
+        kind: "embedding",
+        count: results.length,
+      });
+    }
+
     console.log(`[AI] Starting embedding for ${total} photos via Worker Pool`);
 
     // Use persistent worker pool
@@ -787,14 +795,7 @@ async function runEmbedding(
         },
         shouldStopRun,
         async (results) => {
-          const persistStarted = performance.now();
-          recordResults(results);
-          processed += await withVectorDbOperation(() =>
-            persistEmbedResults(results)
-          );
-          console.log(
-            `[AI] Persisted batch of ${results.length} in ${Math.round(performance.now() - persistStarted)}ms`
-          );
+          processed += await persistBatch(results);
         }
       );
       // After pool completes (or stops due to cancel): check for cancellation
@@ -932,10 +933,7 @@ async function runEmbedding(
         if (shouldStopRun()) {
           break;
         }
-        recordResults(results);
-        const batchCount = await withVectorDbOperation(() =>
-          persistEmbedResults(results)
-        );
+        const batchCount = await persistBatch(results);
         processed += batchCount;
         if (batchCount < batch.length) {
           console.warn(`[AI] Batch: ${batchCount}/${batch.length} succeeded`);
