@@ -810,6 +810,23 @@ async function assertWallpaperIsBlurred() {
   }
 }
 
+async function openGalleryPhoto(hoverFolder: boolean) {
+  const photo = page.locator('[data-photo-id="1"]').first();
+  const tooltip = page.locator('[data-slot="tooltip-content"]');
+  await expect(photo).toBeVisible();
+  // A folder path can cover the photo center after resizing the sidebar.
+  if (hoverFolder) {
+    await page.locator('[data-folder-id="1"]').hover();
+    await expect(tooltip).toContainText("library-source");
+  }
+  await page.mouse.move(1, 1);
+  if (await tooltip.count()) {
+    await page.keyboard.press("Escape");
+  }
+  await expect(tooltip).toHaveCount(0);
+  await photo.click();
+}
+
 test("keeps the gallery, settings and overlays inside the full material matrix", async () => {
   const materials = new Map<string, string>();
   const html = page.locator("html");
@@ -854,8 +871,12 @@ test("keeps the gallery, settings and overlays inside the full material matrix",
           });
           await navigate("/");
           await assertBounds();
-          const photo = page.locator('[data-photo-id="1"]').first();
-          await photo.click();
+          await openGalleryPhoto(
+            width === 900 &&
+              theme === "dark" &&
+              mode === "mica" &&
+              source === "aurora"
+          );
           const inspector = page.locator('[data-surface="inspector"]');
           const shell = page.locator('[data-surface="inspector-shell"]');
           await expect(inspector).toBeVisible();
