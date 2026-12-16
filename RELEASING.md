@@ -25,23 +25,26 @@ Setup 和启用自动更新的 MSI 具有应用内自动更新能力。禁用更
 
 ## 正常发布（2.2.1 起）
 
-1. 确认目标 `vX.Y.Z` tag 的 `package.json` 和 lockfile 版本一致，并在应用提交中提供
-   `RELEASE_NOTES_vX.Y.Z.md`。在 GitHub Actions 的 **Release** 工作流输入不带 `v` 的
-   版本号；正常发布不要填写 `source_run_id`。
+1. 确认目标 `vX.Y.Z` tag 的应用、lockfile、应用内更新日志、日语语言包版本和最低应用版本一致。
+   在本地 `.test-runtime/` 独立目录保存中文标题和说明草稿，不提交 `RELEASE_NOTES*.md`。
+   文案获验收后，在 **Release** 工作流输入不带 `v` 的版本号及已确认的 `release_title` 和
+   `release_notes`。首次构建设置 `prepare_candidate=true`、`publish_release=false`、
+   `validate_only=false`，留空 `source_run_id`。
 2. 预检调用 GitHub API 选择已验证的上一个基线。2.2.1 的一次性基线是 GitHub 上已有的
    v2.2.0 附件（即使该版本仍是 prerelease）；后续版本只接受上一个正式 GitHub Release。
    预检保存 Release ID、tag、清单和包哈希，构建期间不再重新解析 Latest。
 3. 构建任务只打包一次并保存 bundle。构建环境通过 GitHub 下载基线，在本地生成相邻 delta，
    执行 Setup、MSI、Squirrel delta/full 和数据保留 smoke；不会访问 COS 的 downloads、
    candidate、testing 或 build-base。
-4. 草稿阶段以同一 bundle 上传所有附件。上传按文件名和 SHA256 幂等：同名同内容跳过，
+4. 候选阶段只保存产物和验收证据。用户明确验收当前候选并同意公开后，填写该候选的
+   `source_run_id`，设置 `publish_release=true`、`prepare_candidate=false`、`validate_only=false`，
+   使用同一 bundle 和已确认的文案发布。草稿阶段按文件名和 SHA256 幂等上传附件，同名同内容跳过，
    同名不同内容拒绝覆盖。附件回读后检查包内版本、x64 架构、更新配置、MSI 更新器、
    delta 基线、清单和校验文件；匿名下载和 HTTPS 重定向在公开后再验证。
 5. 只有草稿附件和证据全部通过门禁后，工作流才公开 Release。发布证据单独保存 90 天，
    构建 bundle Artifact 保存 7 天。Release 公开后不再上传或切换 COS stable。
 
-发布说明必须来自应用提交，不使用自动生成的比较链接填充空正文。Release 的正文和附件
-都由同一份 bundle 驱动，避免检查清单后 `latest` 改变造成清单与包不一致。
+发布标题和正文随候选构建上下文固定。正式发布复用候选原包，不重新构建或临时改写发布说明。
 
 ## 失败、重试与恢复
 

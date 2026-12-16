@@ -17,12 +17,14 @@ import previousLibraryManagement from "./v2.2.11";
 import previousImmersiveViewing from "./v2.2.12";
 import previousVideoRelease from "./v2.3.0";
 import previousInspirationRelease from "./v2.3.1";
-import current from "./v2.3.2";
+import previousBulkImport from "./v2.3.2";
+import current from "./v2.3.3";
 
 export type { ChangelogEntry, ChangelogLocale, LocalizedText } from "./types";
 
 export const changelogEntries: ChangelogEntry[] = [
   current,
+  previousBulkImport,
   previousInspirationRelease,
   previousVideoRelease,
   previousImmersiveViewing,

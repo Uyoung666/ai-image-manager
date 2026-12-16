@@ -2,7 +2,7 @@
 
 [简体中文](GUIDE.md) · **English**　|　[Project home](README.en.md) · [Download](https://github.com/Uyoung666/ai-image-manager/releases/latest) · [Release notes](https://github.com/Uyoung666/ai-image-manager/releases)
 
-This guide covers v2.3.1 for Windows. Choose a starting point.
+This guide covers v2.3.3 for Windows. Choose a starting point.
 
 | Start here | What you'll do |
 | --- | --- |
@@ -315,6 +315,10 @@ AI indexing uses local vision models to create image vectors for semantic search
 
 Import and AI indexing are separate. After adding a new folder, prefer incremental indexing instead of reprocessing completed photos.
 
+Progress counts saved results. When saves are pending, open **Settings → AI Index** to see how many photos have been analyzed and how many are waiting to be saved. The app writes results in batches, so progress can jump by several photos at a time.
+
+When upgrading from v2.3.1 to v2.3.3, you can keep your photos and compatible index without importing or rebuilding them again. If you paused indexing, resume or start it again in **Settings → AI Index**. The app checks any unconfirmed batch from the interrupted run. It maintains the AI and color indexes automatically when the library is idle and there is enough free disk space.
+
 ### Index upgrades and rebuilding
 
 After an upgrade you can usually reuse your index. The app refreshes individual photos as their content changes and respects your pause setting.
@@ -348,7 +352,7 @@ SigLIP uses normalized 768-dimensional vectors to compare images and text. Two c
 
 ### Custom AI models
 
-Version 2.3.1 uses SigLIP v1. There is no user control to import or switch models. Dropping a file into `models` does not activate it. Each model requires compatible preprocessing, an index and calibrated similarity thresholds.
+Version 2.3.3 uses SigLIP v1. There is no user control to import or switch models. Dropping a file into `models` does not activate it. Each model requires compatible preprocessing, an index and calibrated similarity thresholds.
 
 ## Tag management
 

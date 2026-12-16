@@ -27,7 +27,7 @@ A local-first AI photo manager for Windows. Describe a scene to find a photo, br
 - **Search on your own PC.** English and Chinese search, image similarity and face grouping run locally. Release builds include the models. Use your CPU or enable DirectML on a compatible GPU.
 - **Start with a memory card.** Cull a shoot directly from a folder or external drive. Add just the photos you want to keep to your library later.
 
-> **[New in v2.3.0](https://github.com/Uyoung666/ai-image-manager/releases/tag/v2.3.0)** · Import videos, preview GIFs on hover and compare ranked photos side by side. After upgrading, right-click an existing folder and choose **Rescan this folder** to pick up its videos. [Upgrade and backup guide](GUIDE.en.md#upgrading-from-an-older-version)
+> **[Large libraries in v2.3.3](GUIDE.en.md#ai-smart-index)** · AI results spend less time waiting to be saved during imports. Progress counts saved results, and Windows uses fewer handles to watch large folders. You can reuse a compatible index from v2.3.1. [Upgrade and backup guide](GUIDE.en.md#upgrading-from-an-older-version)
 
 ## Main capabilities
 
